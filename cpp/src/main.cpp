@@ -4,6 +4,9 @@
 #include <sstream>
 
 namespace vf {
+#ifdef VF_BGM_BENCHMARK
+int benchmark_bgm(const Args&);
+#endif
 namespace {
 struct Command {
     int (*invoke)(const Args&);
@@ -12,6 +15,9 @@ struct Command {
 };
 
 const std::map<std::string, Command> commands{
+#ifdef VF_BGM_BENCHMARK
+    {"benchmark-bgm", {benchmark_bgm, 0, "--project FILE --out FILE [--movie FILE]"}},
+#endif
     {"render", {render, 0, "--project FILE --out DIR [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--encoder auto|h264_videotoolbox|libx264] [--workers N]"}},
     {"register-preset", {register_preset, 0, "--name NAME --part FILE --trust-sha256 SHA256 [--meta FILE] [--props FILE] [--presets-dir DIR]"}},
     {"qa", {qa, 0, "--video FILE --project FILE --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR]"}},

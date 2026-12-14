@@ -2,6 +2,11 @@
 
 Measured 2026-12-15 (KST) on one Apple M1 Pro, 8 logical CPUs, 16 GiB, macOS 26.7.1 arm64. Baseline: `9304875`. Apple clang 21.0.0, CMake 4.4.4, FFmpeg 9.1. The existing CLI used Python 3.13.16, skia-python 144.1, NumPy 2.5.5, Pillow 13.0 and psutil 7.2.2. Native rendering, QA and analysis run without Python.
 
+The 3-second measurements below predate the BGM PCM rewrite in `741431a`;
+see [long BGM benchmark](tests/BGM_BENCHMARK.md) for a separate duration matrix,
+lossless PCM correctness gates, and optional mux/render measurements. No new
+performance numbers are implied until that benchmark has been run.
+
 ## Same-input measurements
 
 | CLI | Python wall s | C++20 wall s | Speedup | Python MiB | C++20 MiB | RSS reduction |

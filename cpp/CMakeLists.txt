@@ -65,5 +65,6 @@ target_link_libraries(vf-core PRIVATE vf-common "$<LINK_LIBRARY:WHOLE_ARCHIVE,bl
 
 include(CTest)
 if(BUILD_TESTING)
+  target_compile_definitions(vf-core PRIVATE VF_BGM_BENCHMARK)
   add_subdirectory(tests)
 endif()

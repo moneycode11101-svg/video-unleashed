@@ -886,6 +886,29 @@ json render_project(const Args& args, const fs::path& path, const fs::path& out,
     return timing;
 }
 
+#ifdef VF_BGM_BENCHMARK
+// Test-only entry point; use the production parser, Track and PCM/mux code.
+int benchmark_bgm(const Args& args) {
+    const fs::path path = args.require("project");
+    const fs::path out = fs::absolute(args.require("out"));
+    Project p;
+    timing(p, path, 1.0);
+    auto inputs = tracks(p);
+    if (inputs.size() != 1 || !inputs.front().music)
+        throw std::invalid_argument("Benchmark requires exactly one BGM track");
+    outputs::protect(out, {path, inputs.front().source});
+    const auto start = now_sec();
+    if (args.has("movie"))
+        mux_video(path, args.require("movie"), out);
+    else
+        write_music_pcm(p, inputs.front(), out);
+    json report{{"stage_sec", now_sec() - start}, {"host_peak_mib", peak_mb()},
+                {"output_bytes", fs::file_size(out)}};
+    std::cout << report.dump() << '\n';
+    return 0;
+}
+#endif
+
 int render(const Args& args) {
     auto report = render_project(args, args.require("project"), args.require("out"));
     std::cout << report.dump() << '\n';
