@@ -437,7 +437,7 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
     const double scale = 384.0 / std::max(width, height);
     const int w = std::max(2, 2 * int(std::round(width * scale / 2)));
     const int h = std::max(2, 2 * int(std::round(height * scale / 2)));
-    outputs::Scratch metadata_dir(fs::path("/tmp"));
+    outputs::Scratch metadata_dir(fs::temp_directory_path());
     const auto metadata = metadata_dir.path() / "metrics";
     const auto filters = "scale=" + std::to_string(w) + ":" + std::to_string(h) +
         ":flags=area,format=yuv420p,scdet=threshold=12,signalstats,metadata=mode=print:file=" + metadata.string() + ":direct=1";

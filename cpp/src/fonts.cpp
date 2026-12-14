@@ -87,7 +87,7 @@ BLTextMetrics metrics(const BLFont& font, std::string_view text) {
     return m;
 }
 
-double advance(const BLFont& font, std::string_view text) {
+double text_advance(const BLFont& font, std::string_view text) {
     return metrics(font, text).advance.x;
 }
 
@@ -101,7 +101,7 @@ std::vector<Row> wrap(const BLFont& font, const Strings& words, double limit) {
     std::vector<Token> tokens;
     for (size_t i = 0; i < words.size(); ++i) {
         const auto& word = words[i];
-        if (advance(font, word) <= limit) {
+        if (text_advance(font, word) <= limit) {
             tokens.push_back({word, i});
             continue;
         }
@@ -112,7 +112,7 @@ std::vector<Row> wrap(const BLFont& font, const Strings& words, double limit) {
                 auto next = end + 1;
                 while (next < word.size() && (uint8_t(word[next]) & 0xc0) == 0x80)
                     ++next;
-                if (advance(font, std::string_view(word).substr(from, next - from)) > limit) {
+                if (text_advance(font, std::string_view(word).substr(from, next - from)) > limit) {
                     if (end == from)
                         throw std::invalid_argument("Glyph too large for caption");
                     break;
@@ -136,7 +136,7 @@ std::vector<Row> wrap(const BLFont& font, const Strings& words, double limit) {
         std::string line;
         for (size_t j = i; j < std::min(n, i + 100); ++j) {
             append(line, j);
-            double remaining = limit - advance(font, line);
+            double remaining = limit - text_advance(font, line);
             if (remaining < 0 && i != j)
                 break;
             double score = cost[j + 1] + remaining * remaining + 0.25 * limit * limit;
@@ -190,7 +190,7 @@ void fill_words(BLContext& ctx, const BLFont& font, const std::string& row, doub
         }
         auto length = pos == i ? count : pos - i;
         check(ctx.fill_utf8_text(BLPoint(x, y), font, row.data() + i, length, pos == i ? match : tint), "Fill text");
-        x += advance(font, std::string_view(row).substr(i, length));
+        x += text_advance(font, std::string_view(row).substr(i, length));
         i += length;
     }
 }
@@ -212,7 +212,7 @@ TextLayer layer(const Project& p, const BLFontFace& face, const std::string& tex
         for (std::string word; stream >> word;)
             words.push_back(word);
         for (auto& row : wrap(font, words, limit)) {
-            width = std::max(width, advance(font, row.text));
+            width = std::max(width, text_advance(font, row.text));
             rows.emplace_back(std::move(row));
         }
     }
@@ -260,7 +260,7 @@ TextLayer layer(const Project& p, const BLFontFace& face, const std::string& tex
         sctx.set_stroke_caps(BL_STROKE_CAP_ROUND);
         for (size_t i = 0; i < rows.size(); ++i) {
             const auto& row = rows[i].text;
-            double left = (w - advance(font, row)) * .5;
+            double left = (w - text_advance(font, row)) * .5;
             double baseline = top + leading * i;
             check(sctx.stroke_utf8_text(BLPoint(left, baseline + 3.0 * u), font, row.data(), row.size(),
                                         BLRgba32(0xa8000000)), "Text shadow");
@@ -271,7 +271,7 @@ TextLayer layer(const Project& p, const BLFontFace& face, const std::string& tex
     }
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i].text;
-        double left = (w - advance(font, row)) * .5;
+        double left = (w - text_advance(font, row)) * .5;
         double baseline = top + leading * i;
         if (stroke > 0)
             check(ctx.stroke_utf8_text(BLPoint(left, baseline), font, row.data(), row.size(),
