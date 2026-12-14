@@ -243,53 +243,71 @@ std::vector<Track> tracks(const Project& p) {
 
 void write_music_pcm(const Project& p, const Track& track, const fs::path& output) {
     constexpr int rate = 48000;
-    size_t length = size_t(std::llround(rate * track.duration));
+    constexpr size_t block_frames = 65536;
+    const size_t length = size_t(std::llround(rate * track.duration));
     if (!length)
         throw std::invalid_argument("Empty background music");
+    // Spool once: bounded memory even when the decoded source itself is long.
+    // Scratch is removed on normal exit and exceptions, not on SIGKILL.
+    outputs::Scratch scratch(output.parent_path());
+    std::fstream source(scratch.path() / "decoded.f32", std::ios::binary | std::ios::in |
+                        std::ios::out | std::ios::trunc);
+    if (!source)
+        throw std::runtime_error("Cannot create background music spool");
     Strings cmd{"ffmpeg", "-nostdin", "-v", "error", "-ss", decimal(track.offset),
                 "-protocol_whitelist", "file,pipe", "-i", track.source.string(),
                 "-vn", "-t", decimal(track.duration), "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"};
     Pipe pipe(cmd, "r");
-    std::vector<float> samples;
-    std::array<float, 16384> chunk{};
-    while (size_t got = pipe.read(chunk.data(), sizeof(chunk))) {
-        size_t floats = got / sizeof(float);
-        samples.insert(samples.end(), chunk.begin(), chunk.begin() + std::ptrdiff_t(floats));
+    std::vector<float> block(block_frames * 2), head(block_frames * 2), env(block_frames);
+    size_t frames = 0;
+    while (size_t got = pipe.read(block.data(), block.size() * sizeof(float))) {
+        if (got % (2 * sizeof(float)))
+            throw std::runtime_error("Incomplete stereo frame in background music");
+        source.write(reinterpret_cast<const char*>(block.data()), std::streamsize(got));
+        if (!source)
+            throw std::runtime_error("Failed to spool background music");
+        frames += got / (2 * sizeof(float));
     }
     if (pipe.close())
         throw std::runtime_error("Failed to decode background music");
-    size_t frames = samples.size() / 2;
     if (!frames)
         throw std::invalid_argument("Empty background music");
-    std::vector<float> music(length * 2, 0.f);
-    size_t written = std::min(length, frames);
-    std::memcpy(music.data(), samples.data(), written * 2 * sizeof(float));
-    size_t overlap = std::min(size_t(std::llround(rate * track.loop_crossfade / 30.0)), frames / 2);
-    if (track.loop && written < length) {
-        std::vector<float> fade_in(overlap), fade_out(overlap);
-        for (size_t i = 0; i < overlap; ++i) {
-            double theta = overlap > 1 ? (.5 * std::numbers::pi * i / (overlap - 1)) : 0.;
-            fade_in[i] = float(std::sin(theta));
-            fade_out[i] = float(std::cos(theta));
-        }
-        while (written < length) {
-            size_t left = written - overlap;
-            for (size_t i = 0; i < overlap; ++i) {
-                music[(left + i) * 2 + 0] = music[(left + i) * 2 + 0] * fade_out[i] + samples[i * 2 + 0] * fade_in[i];
-                music[(left + i) * 2 + 1] = music[(left + i) * 2 + 1] * fade_out[i] + samples[i * 2 + 1] * fade_in[i];
-            }
-            size_t step = std::min(length - written, frames - overlap);
-            if (!step)
-                break;
-            std::memcpy(music.data() + written * 2, samples.data() + overlap * 2, step * 2 * sizeof(float));
-            written += step;
-        }
+    source.flush();
+    if (!source)
+        throw std::runtime_error("Failed to flush background music spool");
+    auto disk_read = [&](size_t first, size_t n, float* dest) {
+        if (first > frames || n > frames - first)
+            throw std::logic_error("Background music source range out of bounds");
+        source.seekg(std::streamoff(first) * (2 * sizeof(float)), std::ios::beg);
+        if (!source.read(reinterpret_cast<char*>(dest), std::streamsize(n * 2 * sizeof(float))))
+            throw std::runtime_error("Failed to read background music spool");
+    };
+    // Avoid a disk seek per sample for extremely short loop sources.
+    std::vector<float> cache;
+    if (frames <= block_frames) {
+        cache.resize(frames * 2);
+        disk_read(0, frames, cache.data());
     }
-    float gain = float(track.gain);
-    std::vector<float> env(length, gain);
-    float default_low = std::min(gain, .001f);
-    size_t down_n = size_t(std::llround(rate * track.duck_down));
-    size_t up_n = size_t(std::llround(rate * track.duck_up));
+    auto read = [&](size_t first, size_t n, float* dest) {
+        if (!cache.empty())
+            std::memcpy(dest, cache.data() + first * 2, n * 2 * sizeof(float));
+        else
+            disk_read(first, n, dest);
+    };
+    const bool repeat = track.loop && frames < length;
+    const size_t written = repeat ? length : std::min(length, frames);
+    const size_t overlap = std::min(size_t(std::llround(rate * track.loop_crossfade / 30.0)), frames / 2);
+    const size_t period = frames - overlap;
+
+    // Precompute global ramp extents once; never restart a ramp at a block edge.
+    struct Span { size_t begin, end; float v0, v1; };
+    std::vector<Span> spans;
+    const float gain = float(track.gain), default_low = std::min(gain, .001f);
+    const size_t down_n = size_t(std::llround(rate * track.duck_down));
+    const size_t up_n = size_t(std::llround(rate * track.duck_up));
+    auto add_span = [&](size_t a, size_t b, float v0, float v1) {
+        if (a < b) spans.push_back({a, b, v0, v1});
+    };
     for (const auto& shot : p.data.at("shots")) {
         auto tag = shot.value("tag", shot.value("beat", ""));
         if (!shot.value("duck", false) && !shot.contains("duck_db") && tag != "pause" && tag != "twist")
@@ -303,38 +321,91 @@ void write_music_pcm(const Project& p, const Track& track, const fs::path& outpu
         size_t right = size_t(std::clamp<long long>(r_raw, 0, static_cast<long long>(length)));
         if (left >= right)
             continue;
-        for (size_t i = left; i < right; ++i)
-            env[i] = std::min(env[i], low);
-        auto ramp = [&](size_t x, size_t y, float v0, float v1) {
-            if (y <= x)
-                return;
-            size_t span = y - x;
-            for (size_t i = 0; i < span; ++i) {
-                double t = span > 1 ? (std::numbers::pi * i / (span - 1)) : std::numbers::pi;
-                float curve = v0 + (v1 - v0) * float(.5 - .5 * std::cos(t));
-                env[x + i] = std::min(env[x + i], curve);
-            }
-        };
-        ramp(left > down_n ? left - down_n : 0, left, gain, low);
-        ramp(right, std::min(length, right + up_n), low, gain);
+        add_span(left > down_n ? left - down_n : 0, left, gain, low);
+        add_span(left, right, low, low);
+        add_span(right, right + std::min(up_n, length - right), low, gain);
     }
-    size_t outro = std::min(written, size_t(std::llround(track.outro_fade * rate)));
-    if (outro > 0) {
-        size_t base = written - outro;
-        for (size_t i = 0; i < outro; ++i) {
-            double t = outro > 1 ? (.5 * std::numbers::pi * i / (outro - 1)) : .5 * std::numbers::pi;
-            float f = (i + 1 == outro) ? 0.f : float(std::cos(t));
-            env[base + i] *= f;
-        }
-    }
-    for (size_t i = 0; i < length; ++i) {
-        music[i * 2 + 0] *= env[i];
-        music[i * 2 + 1] *= env[i];
-    }
+    std::sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.begin < b.begin; });
+    std::vector<const Span*> active;
+    size_t next_span = 0;
+    const size_t outro = std::min(written, size_t(std::llround(track.outro_fade * rate)));
+    const size_t outro_base = written - outro;
     std::ofstream out(output, std::ios::binary);
-    out.write(reinterpret_cast<const char*>(music.data()), std::streamsize(music.size() * sizeof(float)));
     if (!out)
-        throw std::runtime_error("Failed to write processed music");
+        throw std::runtime_error("Cannot create processed music");
+    for (size_t first = 0; first < length;) {
+        const size_t count = std::min(block_frames, length - first), last = first + count;
+        std::fill_n(block.data(), count * 2, 0.f);
+        if (!repeat) {
+            if (first < written)
+                read(first, std::min(count, written - first), block.data());
+        } else {
+            // Each full source copy starts P=F-O samples after the previous one.
+            // Its head is mixed with the previous tail only when the previous
+            // copy ended strictly before length. This preserves the old loop's
+            // retroactive seam even when only one new frame is appended.
+            for (size_t i = first; i < last;) {
+                const size_t cycle = i / period, pos = i % period;
+                float* dst = block.data() + (i - first) * 2;
+                if (cycle && pos < overlap) {
+                    const size_t n = std::min(last - i, overlap - pos);
+                    read(period + pos, n, dst);
+                    if (length - cycle * period > overlap) {
+                        read(pos, n, head.data());
+                        for (size_t j = 0; j < n; ++j) {
+                            double theta = overlap > 1 ? (.5 * std::numbers::pi * (pos + j) / (overlap - 1)) : 0.;
+                            float fade_in = float(std::sin(theta)), fade_out = float(std::cos(theta));
+                            dst[j * 2] = dst[j * 2] * fade_out + head[j * 2] * fade_in;
+                            dst[j * 2 + 1] = dst[j * 2 + 1] * fade_out + head[j * 2 + 1] * fade_in;
+                        }
+                    }
+                    i += n;
+                } else {
+                    const size_t n = std::min(last - i, period - pos);
+                    read(pos, n, dst);
+                    i += n;
+                }
+            }
+        }
+        std::fill_n(env.data(), count, gain);
+        std::erase_if(active, [&](const Span* s) { return s->end <= first; });
+        while (next_span < spans.size() && spans[next_span].begin < last) {
+            if (spans[next_span].end > first)
+                active.push_back(&spans[next_span]);
+            ++next_span;
+        }
+        for (const Span* s : active) {
+            const size_t a = std::max(first, s->begin), b = std::min(last, s->end);
+            const size_t span = s->end - s->begin;
+            for (size_t i = a; i < b; ++i) {
+                float curve = s->v0;
+                if (s->v0 != s->v1) {
+                    double t = span > 1 ? (std::numbers::pi * (i - s->begin) / (span - 1)) : std::numbers::pi;
+                    curve = s->v0 + (s->v1 - s->v0) * float(.5 - .5 * std::cos(t));
+                }
+                env[i - first] = std::min(env[i - first], curve);
+            }
+        }
+        if (outro) {
+            for (size_t i = std::max(first, outro_base); i < std::min(last, written); ++i) {
+                const size_t j = i - outro_base;
+                double t = outro > 1 ? (.5 * std::numbers::pi * j / (outro - 1)) : .5 * std::numbers::pi;
+                float f = (j + 1 == outro) ? 0.f : float(std::cos(t));
+                env[i - first] *= f;
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            block[i * 2] *= env[i];
+            block[i * 2 + 1] *= env[i];
+        }
+        out.write(reinterpret_cast<const char*>(block.data()), std::streamsize(count * 2 * sizeof(float)));
+        if (!out)
+            throw std::runtime_error("Failed to write processed music");
+        first = last;
+    }
+    out.close();
+    if (!out)
+        throw std::runtime_error("Failed to close processed music");
 }
 
 void mix(const Project& p, const fs::path& movie, const fs::path& dest) {
