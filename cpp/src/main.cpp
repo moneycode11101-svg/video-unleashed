@@ -18,15 +18,15 @@ const std::map<std::string, Command> commands{
 #ifdef VF_BGM_BENCHMARK
     {"benchmark-bgm", {benchmark_bgm, 0, "--project FILE --out FILE [--movie FILE]"}},
 #endif
-    {"render", {render, 0, "--project FILE --out DIR [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--encoder auto|h264_videotoolbox|libx264] [--workers N]"}},
+    {"render", {render, 0, "--project FILE --out DIR [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--encoder auto|h264_videotoolbox|h264_nvenc|libx264] [--workers N]"}},
     {"register-preset", {register_preset, 0, "--name NAME --part FILE --trust-sha256 SHA256 [--meta FILE] [--props FILE] [--presets-dir DIR]"}},
-    {"qa", {qa, 0, "--video FILE --project FILE --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR]"}},
+    {"qa", {qa, 0, "[VIDEO] [--video FILE] [--project FILE] --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR]"}},
     {"analyze cutsheet", {analyze, 2, "VIDEO --out DIR [--every SECONDS] [--threshold FRACTION] [--json]"}},
     {"analyze stutter", {analyze, 2, "VIDEO [--from SECONDS] [--to SECONDS] [--roi X,Y,W,H] [--json]"}},
     {"analyze motion", {analyze, 2, "VIDEO --from FRAME --to FRAME --mode luma|edge|color [--roi X,Y,W,H] [--rgb R,G,B] [--tol N] [--fit] [--json]"}},
     {"cutout diff", {cutout, 3, "WITH WITHOUT --out PNG [--threshold N] [--crop]"}},
     {"cutout key", {cutout, 2, "INPUT --out PNG [--color auto|#RRGGBB] [--tolerance N] [--feather N] [--crop]"}},
-    {"twin", {twin, 1, "PROJECT --out DIR [--scale FACTOR] [--keyframes JPEG] [--cache-dir DIR] [--presets-dir DIR] [--fonts DIR] [--encoder auto|h264_videotoolbox|libx264] [--trust-preset NAME=SHA256 ...] [--workers N]"}},
+    {"twin", {twin, 1, "PROJECT --out DIR [--scale FACTOR] [--keyframes JPEG] [--cache-dir DIR] [--presets-dir DIR] [--fonts DIR] [--encoder auto|h264_videotoolbox|h264_nvenc|libx264] [--trust-preset NAME=SHA256 ...] [--workers N]"}},
     {"sheet", {sheet, 0, "--manifest FILE --out JPEG [--cols N]"}}
 };
 
@@ -91,8 +91,13 @@ int dispatch(int argc, char** argv) {
     auto it = commands.find(verb);
     if (it == commands.end()) throw std::invalid_argument("Unknown or incomplete command: " + verb);
     const auto& cmd = it->second;
-    if (args.pos.size() != cmd.operands)
+    // QA historically accepts either a positional input or --video.
+    if (verb == "qa") {
+        if (args.pos.size() > 1 || (args.pos.empty() && !args.has("video")))
+            throw std::invalid_argument("Usage: vf-core " + verb + " " + std::string(cmd.syntax));
+    } else if (args.pos.size() != cmd.operands) {
         throw std::invalid_argument("Usage: vf-core " + verb + " " + std::string(cmd.syntax));
+    }
     for (auto& [key, values] : args.opts) {
         auto flag = "--" + key;
         auto i = cmd.syntax.find(flag);

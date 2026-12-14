@@ -78,8 +78,9 @@ struct Image {
 Image load_rgb(const fs::path& path);
 Image resize_rgb(const Image& src, int width, int height);
 void save_jpg(const fs::path& path, const Image& image, int quality = 90);
-void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
-                   const fs::path& path, int cols = 4, int tile_w = 320, int tile_h = 180);
+fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
+                       const fs::path& path, int cols = 4, int tile_w = 320, int tile_h = 180,
+                       const fs::path& fonts_dir = {});
 
 int render(const Args& args);
 int register_preset(const Args& args);

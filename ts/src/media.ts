@@ -65,21 +65,23 @@ export async function requestJson(url: URL, request: Requester) {
 }
 
 export async function parallel<T, U>(items: T[], limit: number, operation: (item:T, index:number) => Promise<U>) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid parallelism')
   const outputs = new Array<U>(items.length)
   let cursor = 0
+  let failed = false
   let failure: unknown
   const queue = async () => {
-    while (!failure && cursor < items.length) {
+    while (!failed && cursor < items.length) {
       const i = cursor++
       try {
         outputs[i] = await operation(items[i], i)
       } catch (err) {
-        failure ??= err
+        if (!failed) { failed = true; failure = err }
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(items.length, limit) }, () => queue()))
-  if (failure) throw failure
+  if (failed) throw failure
   return outputs
 }
 
@@ -192,11 +194,21 @@ export async function contactSheet(tiles: Tile[], output: string) {
   await temporary(async dir => {
     const rendered = join(dir, 'sheet.jpg')
     if (core) {
-      const items = await Promise.all(tiles.map(async (tile, index) => {
-        const local_path = tile.path ? 'item-' + index + extname(tile.path) : undefined
-        if (tile.path && local_path) await copyFile(tile.path, join(dir, local_path))
+      // Copy each exact source only once; keep a private snapshot rather than
+      // hard-linking a mutable input. Limit outstanding disk copies and wait
+      // for in-flight operations before the temporary directory is cleaned up.
+      const names = new Map<string, string>()
+      for (const tile of tiles) {
+        if (tile.path && !names.has(tile.path))
+          names.set(tile.path, 'item-' + names.size + extname(tile.path))
+      }
+      await parallel([...names], 4, async ([source, name]) => {
+        await copyFile(source, join(dir, name))
+      })
+      const items = tiles.map(tile => {
+        const local_path = tile.path ? names.get(tile.path) : undefined
         return { local_path, url: local_path ? undefined : tile.url, label: tile.label, license: tile.license }
-      }))
+      })
       const manifest = join(dir, 'items.json')
       await writeFile(manifest, JSON.stringify({items}))
       await execute(core, ['sheet', '--manifest', manifest, '--out', rendered, '--cols', String(cols)])
