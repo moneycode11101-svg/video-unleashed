@@ -174,6 +174,19 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 Inspect `job/out/final.mp4`, the preview keyframes and the QA output. See [`.env.example`](.env.example) for optional providers.
 
+### Inspect selected frames and regions
+
+`vf frames` uses the render compositor to save lossless RGB PNGs before video encoding, with no audio mix. Transparency is flattened on black (`pixel_format: rgb24`, `alpha: flattened_on_black`).
+
+~~~bash
+./bin/vf frames --project job/project.json --frames 0,30,89 \
+  --roi 100,120,640,360 --out job/inspect
+~~~
+
+Frame indices start at zero. Supply up to 4096 distinct comma-separated indices; results are sorted by frame. Omit `--roi` for full frames, or use `--scale` in `(0, 1]` for a smaller canvas. ROI coordinates refer to the scaled canvas. Presets use the same `--presets-dir` and `--trust-preset NAME=SHA256` options as `render`.
+
+Open the PNG paths listed in `job/inspect/frames.json` (`vf-frames@1`); it records canvas dimensions, ROI, timestamps and `rgb_sha256` pixel hashes. Each export has its own `frames-<unique>` directory. The manifest is replaced atomically after the export succeeds, and earlier exports remain available. ROI extraction crops a fully composed frame; source videos may still decode intervening frames.
+
 ## The complete tool belt
 
 | Stage | CLI / Tool | Evidence and outputs |
@@ -185,6 +198,7 @@ Inspect `job/out/final.mp4`, the preview keyframes and the QA output. See [`.env
 | Prepare assets | `vf cutout diff\|key\|rembg\|generate` | Transparent crops, chroma keys, optional neural mattes/image generation |
 | Plan & preview | `vf plan`, `vf sim`, `vf twin` | Timed project JSON, warnings, cached drafts and keyframes |
 | Create & render | `vf register-preset`, `vf render` | Verified native plugins, frame rendering and encoded MP4 |
+| Inspect pixels | `vf frames` | Lossless RGB PNGs, ROI crops, timestamps and pixel hashes |
 | Verify | `vf qa`, [`eye.ts`](skill/scripts/eye.ts) | Technical defect reports, cutsheets and time-aligned audiovisual review |
 | Learn | [Few-shot catalog](skill/references/fewshots/catalog.json) | Good/Bad examples with context |
 | Evaluate | [Runner](skill/scripts/runner.ts), [Grader](skill/scripts/grade_run.ts), [Benchmark](skill/scripts/benchmark.ts) | Timing, token usage, pass rate and blind A/B review |

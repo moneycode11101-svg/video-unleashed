@@ -1,5 +1,6 @@
 #include "render_detail.hpp"
 #include "vf_outputs.hpp"
+#include <charconv>
 
 #include <condition_variable>
 #include <cstring>
@@ -533,13 +534,14 @@ void verify_binding(const Project& p, std::vector<fs::path>& refs) {
     }
 }
 
-std::vector<fs::path> prepare(const Args& args, Project& p, const fs::path& path, double scale, bool validate_only = false) {
+std::vector<fs::path> prepare(const Args& args, Project& p, const fs::path& path, double scale,
+                             bool validate_only = false, int worker_ceiling = 128) {
     timing(p, path, scale);
     int defaults = std::clamp(int(std::thread::hardware_concurrency()), 1, 8);
     int workers = args.integer("workers", defaults);
     if (workers < 1 || workers > 128)
         throw std::invalid_argument("Expected 1..128 workers");
-    p.workers = std::min(workers, p.total);
+    p.workers = std::min({workers, p.total, worker_ceiling});
     if (uint64_t(p.w) * p.h * 8 * p.workers > 3000000000ull)
         throw std::invalid_argument("Frame buffers too large. Reduce --workers");
     p.style = p.data.value("subtitle_style", json::object());
@@ -910,7 +912,7 @@ Strings encode_command(const fs::path& movie, const std::string& encoder, int w,
 
 void render_selected(const Args& args, const fs::path& path, double scale, const std::vector<int>& frames, const Sink& sink) {
     Project p;
-    prepare(args, p, path, scale);
+    prepare(args, p, path, scale, false, int(std::clamp<size_t>(frames.size(), 1, 128)));
     generate(args, p, &frames, sink);
 }
 
@@ -985,6 +987,94 @@ int benchmark_bgm(const Args& args) {
     return 0;
 }
 #endif
+
+int frames(const Args& args) {
+    const auto start = now_sec();
+    auto integers = [](std::string_view text, size_t limit, std::string_view option) {
+        std::vector<int> result;
+        for (;;) {
+            const auto comma = text.find(',');
+            const auto token = text.substr(0, comma);
+            int value = 0;
+            const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+            if (token.empty() || error != std::errc{} || end != token.data() + token.size() ||
+                value < 0 || result.size() >= limit)
+                throw std::invalid_argument("Invalid --" + std::string(option) +
+                    ": expected at most " + std::to_string(limit) + " comma-separated nonnegative integers");
+            result.push_back(value);
+            if (comma == text.npos) break;
+            text.remove_prefix(comma + 1);
+        }
+        return result;
+    };
+    auto selected = integers(args.require("frames"), 4096, "frames");
+    std::sort(selected.begin(), selected.end());
+    if (std::adjacent_find(selected.begin(), selected.end()) != selected.end())
+        throw std::invalid_argument("--frames must not contain duplicates");
+    auto roi = args.has("roi") ? integers(args.require("roi"), 4, "roi") : std::vector<int>{};
+    const fs::path project = args.require("project");
+    const fs::path requested_out = args.require("out");
+    Project p;
+    const auto inputs = prepare(args, p, project, args.number("scale", 1.), false,
+                                int(std::min<size_t>(selected.size(), 128)));
+    if (selected.back() >= p.total)
+        throw std::invalid_argument("Requested frame is outside the project");
+    if (!args.has("roi")) roi = {0, 0, p.w, p.h};
+    if (roi.size() != 4 || roi[2] < 1 || roi[3] < 1 ||
+        int64_t(roi[0]) + roi[2] > p.w || int64_t(roi[1]) + roi[3] > p.h)
+        throw std::invalid_argument("--roi must fit inside the scaled frame");
+
+    const auto out = outputs::directory(requested_out);
+    const auto report = out / "frames.json";
+    outputs::protect(report, inputs);
+    outputs::Scratch scratch(out);
+    const auto run_name = "frames-" + scratch.path().filename().string().substr(4);
+    const auto bundle = scratch.path() / "images";
+    fs::create_directory(bundle);
+    Image crop(roi[2], roi[3]);
+    json results = json::array();
+    generate(args, p, &selected, [&](int index, const uint8_t* pixels, int w, int h) {
+        if (w != p.w || h != p.h) throw std::runtime_error("Frame geometry changed");
+        // The compositor supplies premultiplied BGRA. Its RGB channels are
+        // exactly the visible color over black; preserve them without YUV loss.
+        for (int y = 0; y < crop.h; ++y) {
+            const auto* src = pixels + 4 * (size_t(y + roi[1]) * w + roi[0]);
+            auto* dst = crop.rgb.data() + 3 * size_t(y) * crop.w;
+            for (int x = 0; x < crop.w; ++x) {
+                dst[x * 3] = src[x * 4 + 2];
+                dst[x * 3 + 1] = src[x * 4 + 1];
+                dst[x * 3 + 2] = src[x * 4];
+            }
+        }
+        std::ostringstream name;
+        name << "frame-" << std::setw(10) << std::setfill('0') << index << ".png";
+        save_png(bundle / name.str(), crop);
+        results.push_back({{"frame", index}, {"sec", index / p.fps},
+                           {"file", run_name + "/" + name.str()},
+                           {"rgb_sha256", sha256(std::string_view(
+                               reinterpret_cast<const char*>(crop.rgb.data()), crop.rgb.size()))}});
+    });
+    const json manifest{{"schema", "vf-frames@1"}, {"width", p.w}, {"height", p.h},
+                        {"fps", p.fps}, {"total_frames", p.total}, {"scale", p.scale}, {"roi", roi},
+                        {"pixel_format", "rgb24"}, {"alpha", "flattened_on_black"},
+                        {"workers", p.workers}, {"frames", results}, {"total_sec", now_sec() - start}};
+    write_json(scratch.path() / "frames.json", manifest);
+    const auto published = out / run_name;
+    // Reserve a fresh destination, then publish the completed directory. Old
+    // manifests continue to reference immutable files if a later export fails.
+    if (!fs::create_directory(published)) throw std::runtime_error("Frame export directory already exists");
+    try {
+        fs::rename(bundle, published);
+        outputs::protect(report, inputs);
+        outputs::publish(scratch.path() / "frames.json", report);
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove_all(published, ignored);
+        throw;
+    }
+    std::cout << manifest.dump() << '\n';
+    return 0;
+}
 
 int render(const Args& args) {
     auto report = render_project(args, args.require("project"), args.require("out"));

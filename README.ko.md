@@ -174,6 +174,19 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 `job/out/final.mp4`, 프리뷰 키프레임, QA 출력 결과를 확인하세요. 선택적 외부 서비스 설정은 [`.env.example`](.env.example)를 참고하세요.
 
+### 원하는 프레임과 영역 검사하기
+
+`vf frames`는 렌더링과 같은 합성기로 영상 인코딩 전의 RGB 픽셀을 무손실 PNG로 저장하며, 오디오는 믹싱하지 않습니다. 투명도는 검은 배경에 합성됩니다(`pixel_format: rgb24`, `alpha: flattened_on_black`).
+
+~~~bash
+./bin/vf frames --project job/project.json --frames 0,30,89 \
+  --roi 100,120,640,360 --out job/inspect
+~~~
+
+프레임 번호는 0부터 시작합니다. 중복 없이 최대 4096개를 쉼표로 구분하면 프레임 순서대로 결과를 저장합니다. `--roi`를 생략하면 전체 프레임을 추출하고, `(0, 1]` 범위의 `--scale`로 캔버스를 줄일 수 있습니다. ROI 좌표는 축소된 캔버스를 기준으로 합니다. 프리셋에는 `render`와 같은 `--presets-dir`, `--trust-preset NAME=SHA256` 옵션을 사용합니다.
+
+`job/inspect/frames.json`(`vf-frames@1`)에 기록된 PNG 경로를 여세요. 캔버스 크기, ROI, 타임스탬프, 픽셀 해시 `rgb_sha256`도 기록됩니다. 실행마다 별도의 `frames-<unique>` 디렉터리를 만들고, 추출에 성공하면 매니페스트를 원자적으로 교체합니다. 이전 결과는 그대로 남습니다. ROI는 전체 프레임을 합성한 후 잘라내며, 소스 영상의 중간 프레임을 디코딩할 수도 있습니다.
+
 ## 전체 도구 목록
 
 | 제작 단계 | CLI / 도구 | 결과물 및 검증 자료 |
@@ -185,6 +198,7 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 | 에셋 가공 | `vf cutout diff\|key\|rembg\|generate` | 투명 이미지, 크로마키, 선택적 신경망 매팅 및 이미지 생성 |
 | 계획 및 프리뷰 | `vf plan`, `vf sim`, `vf twin` | 시간 정보가 있는 프로젝트 JSON, 경고, 캐시된 초안 및 키프레임 |
 | 제작 및 렌더링 | `vf register-preset`, `vf render` | 검증된 네이티브 플러그인, 프레임 렌더링, 인코딩된 MP4 |
+| 픽셀 검사 | `vf frames` | 무손실 RGB PNG, ROI 추출, 타임스탬프, 픽셀 해시 |
 | 검수 | `vf qa`, [`eye.ts`](skill/scripts/eye.ts) | 기술적 결함 리포트, 컷시트, 시간축이 맞춰진 시청각 검토 |
 | 사례 활용 | [Few-shot 카탈로그](skill/references/fewshots/catalog.json) | 맥락이 담긴 Good/Bad 사례 |
 | 평가 | [Runner](skill/scripts/runner.ts), [Grader](skill/scripts/grade_run.ts), [Benchmark](skill/scripts/benchmark.ts) | 실행 시간, 토큰 사용량, 성공률, 블라인드 A/B 리뷰 |

@@ -19,6 +19,7 @@ const std::map<std::string, Command> commands{
     {"benchmark-bgm", {benchmark_bgm, 0, "--project FILE --out FILE [--movie FILE]"}},
 #endif
     {"render", {render, 0, "--project FILE --out DIR [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--encoder auto|h264_videotoolbox|h264_nvenc|libx264] [--workers N]"}},
+    {"frames", {frames, 0, "--project FILE --frames N,N,... --out DIR [--roi X,Y,W,H] [--scale FACTOR] [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--workers N]"}},
     {"register-preset", {register_preset, 0, "--name NAME --part FILE --trust-sha256 SHA256 [--meta FILE] [--props FILE] [--presets-dir DIR]"}},
     {"qa", {qa, 0, "[VIDEO] [--video FILE] [--project FILE] --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR]"}},
     {"analyze cutsheet", {analyze, 2, "VIDEO --out DIR [--every SECONDS] [--threshold FRACTION] [--json]"}},

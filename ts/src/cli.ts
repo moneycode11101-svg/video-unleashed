@@ -1,12 +1,13 @@
 import { runCore } from './core.ts'
 
-const native = new Set(['render', 'register-preset', 'qa', 'analyze', 'twin', 'sheet'])
+const native = new Set(['render', 'frames', 'register-preset', 'qa', 'analyze', 'twin', 'sheet'])
 
 const usage = [
   'Usage: vf <command> [arguments]',
   '  research   scout       library     tts          transcribe',
   '  cutout     plan        sim         twin         register-preset',
-  '  render     qa          analyze     sheet',
+  '  render     frames      qa          analyze      sheet',
+  '  vf frames --project <project.json> --frames <N,N,...> --out <dir> [--roi <X,Y,W,H>] [--scale <factor>]',
   '  vf plan <shots.tsv|job> [--out project.json] | --reverse project.json --out shots.tsv',
   '  vf sim <project.json> [--fonts <dir>] [--out <report.json>]',
   '  vf cutout diff|key|rembg|generate ... --out <file>'

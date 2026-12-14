@@ -23,7 +23,7 @@ void check_image(const Image& image) {
         throw std::invalid_argument("Image buffer size mismatch");
 }
 
-void collect_jpeg(void* ctx, void* data, int n) {
+void collect_image(void* ctx, void* data, int n) {
     auto& dst = *static_cast<std::vector<uint8_t>*>(ctx);
     auto* p = static_cast<uint8_t*>(data);
     dst.insert(dst.end(), p, p + n);
@@ -122,8 +122,17 @@ Image resize_rgb(const Image& src, int width, int height) {
 void save_jpg(const fs::path& path, const Image& image, int quality) {
     check_image(image);
     std::vector<uint8_t> bytes;
-    if (!stbi_write_jpg_to_func(collect_jpeg, &bytes, image.w, image.h, 3, image.rgb.data(), quality) ||
+    if (!stbi_write_jpg_to_func(collect_image, &bytes, image.w, image.h, 3, image.rgb.data(), quality) ||
         bytes.size() < 4) throw std::runtime_error("Cannot encode JPEG");
+    atomic_bytes(path, bytes.data(), bytes.size());
+}
+
+void save_png(const fs::path& path, const Image& image) {
+    check_image(image);
+    std::vector<uint8_t> bytes;
+    if (!stbi_write_png_to_func(collect_image, &bytes, image.w, image.h, 3,
+                                image.rgb.data(), image.w * 3) || bytes.size() < 8)
+        throw std::runtime_error("Cannot encode PNG");
     atomic_bytes(path, bytes.data(), bytes.size());
 }
 
