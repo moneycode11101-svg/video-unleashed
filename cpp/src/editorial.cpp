@@ -1,5 +1,6 @@
 #include "render_detail.hpp"
 #include "vf_outputs.hpp"
+#include "box_blur.hpp"
 
 #include <cstring>
 #include <numbers>
@@ -55,70 +56,6 @@ void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& 
     } else {
         ctx.fill_all(BLRgba32(0xff0b0b0d));
     }
-}
-
-void box_blur_rgba(uint8_t* pixels, int w, int h, intptr_t stride, double sigma) {
-    if (w <= 1 || h <= 1 || !(sigma > 0.2))
-        return;
-    double ideal = std::sqrt(4.0 * sigma * sigma + 1.0);
-    int wl = int(std::floor(ideal));
-    if (wl % 2 == 0)
-        --wl;
-    wl = std::max(1, wl);
-    int wu = wl + 2;
-    double m_ideal = (12.0 * sigma * sigma - 3.0 * wl * wl - 12.0 * wl - 9.0) / (-4.0 * wl - 4.0);
-    int m = std::clamp(int(std::lround(m_ideal)), 0, 3);
-    int radii[3] = {(0 < m ? wl : wu) / 2, (1 < m ? wl : wu) / 2, (2 < m ? wl : wu) / 2};
-    std::vector<uint8_t> a(size_t(w) * h * 4), b(size_t(w) * h * 4);
-    for (int y = 0; y < h; ++y)
-        std::memcpy(a.data() + size_t(y) * w * 4, pixels + y * stride, size_t(w) * 4);
-    for (int pass = 0; pass < 3; ++pass) {
-        int r = radii[pass];
-        if (r <= 0)
-            continue;
-        int div = 2 * r + 1;
-        for (int y = 0; y < h; ++y) {
-            const uint8_t* src = a.data() + size_t(y) * w * 4;
-            uint8_t* dst = b.data() + size_t(y) * w * 4;
-            int s[4] = {src[0] * (r + 1), src[1] * (r + 1), src[2] * (r + 1), src[3] * (r + 1)};
-            for (int j = 1; j <= r; ++j) {
-                int idx = std::min(j, w - 1) * 4;
-                for (int c = 0; c < 4; ++c)
-                    s[c] += src[idx + c];
-            }
-            for (int x = 0; x < w; ++x) {
-                int o = x * 4;
-                for (int c = 0; c < 4; ++c)
-                    dst[o + c] = uint8_t((s[c] + r) / div);
-                int add_i = std::min(x + r + 1, w - 1) * 4;
-                int rem_i = std::max(x - r, 0) * 4;
-                for (int c = 0; c < 4; ++c)
-                    s[c] += src[add_i + c] - src[rem_i + c];
-            }
-        }
-        for (int x = 0; x < w; ++x) {
-            int s[4] = {};
-            const uint8_t* first = b.data() + x * 4;
-            for (int c = 0; c < 4; ++c)
-                s[c] = first[c] * (r + 1);
-            for (int j = 1; j <= r; ++j) {
-                const uint8_t* p = b.data() + (size_t(std::min(j, h - 1)) * w + x) * 4;
-                for (int c = 0; c < 4; ++c)
-                    s[c] += p[c];
-            }
-            for (int y = 0; y < h; ++y) {
-                uint8_t* dst = a.data() + (size_t(y) * w + x) * 4;
-                for (int c = 0; c < 4; ++c)
-                    dst[c] = uint8_t((s[c] + r) / div);
-                const uint8_t* add_p = b.data() + (size_t(std::min(y + r + 1, h - 1)) * w + x) * 4;
-                const uint8_t* rem_p = b.data() + (size_t(std::max(y - r, 0)) * w + x) * 4;
-                for (int c = 0; c < 4; ++c)
-                    s[c] += add_p[c] - rem_p[c];
-            }
-        }
-    }
-    for (int y = 0; y < h; ++y)
-        std::memcpy(pixels + y * stride, a.data() + size_t(y) * w * 4, size_t(w) * 4);
 }
 
 bool is_still_src(const json& shot) {
@@ -327,7 +264,7 @@ void blur_image(BLImage& target, double sigma) {
         check(BLImage::scale(half, target, BLSizeI(hw, hh), BL_IMAGE_SCALE_FILTER_BILINEAR), "Downscale blur");
         BLImageData hd{};
         check(half.make_mutable(&hd), "Mutate half blur");
-        box_blur_rgba(static_cast<uint8_t*>(hd.pixel_data), hd.size.w, hd.size.h, hd.stride, sigma * 0.5);
+        detail::box_blur_rgba(static_cast<uint8_t*>(hd.pixel_data), hd.size.w, hd.size.h, hd.stride, sigma * 0.5);
         BLImage up;
         check(BLImage::scale(up, half, BLSizeI(w, h), BL_IMAGE_SCALE_FILTER_BILINEAR), "Upscale blur");
         target = std::move(up);
@@ -335,7 +272,7 @@ void blur_image(BLImage& target, double sigma) {
     }
     BLImageData data{};
     check(target.make_mutable(&data), "Mutate blur");
-    box_blur_rgba(static_cast<uint8_t*>(data.pixel_data), data.size.w, data.size.h, data.stride, sigma);
+    detail::box_blur_rgba(static_cast<uint8_t*>(data.pixel_data), data.size.w, data.size.h, data.stride, sigma);
 }
 
 void prepare_background(Project& p) {
