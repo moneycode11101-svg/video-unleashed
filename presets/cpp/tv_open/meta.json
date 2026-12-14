@@ -1,0 +1,23 @@
+{
+  "binary_sha256": "96377afe9af574c12442a7f38f13bdf4fa857b1f547b5e29da62cfddbbcd89cc",
+  "description": "Portable starter preset: tv_open",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "251d64059ccbc4e41ce4fcc93023dff57e1cbea944a7b353c3861ad7c875a959",
+    "7b078a32dd77930d19c644021067afa393dc65f4977da87285bf520f97b70da8",
+    "7b078a32dd77930d19c644021067afa393dc65f4977da87285bf520f97b70da8"
+  ],
+  "height": 720,
+  "name": "tv_open",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "6f87945d12b0ce256b405348b1856639a197f71431fbc57d83298f7530a9460c",
+  "test_props": {
+    "open_sec": 0.35,
+    "slit_sec": 0.12
+  },
+  "total_frames": 45,
+  "width": 1280
+}

@@ -1,0 +1,31 @@
+{
+  "binary_sha256": "dea93a8fbc916849de96c9c1eb24a7916dbeabcd3e41b330ad6ebf360a3ad8b2",
+  "description": "Portable starter preset: picto",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "0c660f2bd3eff3150dd0040789abe2291613b9af319df870203d4f77a4913a5f",
+    "72023852ba6196aba7e585cf32c170a5fab1fd9eda48dff8341cdddda5bbcfd9",
+    "f6dae80a115e5f7f9893a61b94ae3827af3183f29f8ea35a758634fc5148e447"
+  ],
+  "height": 720,
+  "name": "picto",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "e5198ea4cf4e20c6946973abd6cddab9d0180d6ef6d03587a6340612e84c3722",
+  "test_props": {
+    "label": "SUBJECT",
+    "mode": "single",
+    "quotes": [
+      {
+        "at": 0.1,
+        "side": "center",
+        "text": "Key quote"
+      }
+    ],
+    "src": "procedural"
+  },
+  "total_frames": 45,
+  "width": 1280
+}

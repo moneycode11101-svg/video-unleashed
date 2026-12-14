@@ -1,0 +1,23 @@
+{
+  "binary_sha256": "d062f8ea30b33072051594356663af5b0f1b3ecdd839b7298cda73ebd56c0d35",
+  "description": "Portable starter preset: headline_x",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "0c660f2bd3eff3150dd0040789abe2291613b9af319df870203d4f77a4913a5f",
+    "34e9fdb6593de71c9a2f83d694470699772f12a43736336d644d0b2e05a1cc0e",
+    "867c8a4c0fa3c4f01bb3f28987144a25526dd502f7d6c3a774e12202d176ac93"
+  ],
+  "height": 720,
+  "name": "headline_x",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "72c1e01677e9272c62937c0845261d88a398ca0e5241207da79e50abe68c6aff",
+  "test_props": {
+    "headline": "TEMPLATE",
+    "x_at": 0.25
+  },
+  "total_frames": 45,
+  "width": 1280
+}

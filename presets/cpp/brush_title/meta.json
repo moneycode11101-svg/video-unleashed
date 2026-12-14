@@ -1,0 +1,22 @@
+{
+  "binary_sha256": "ebe6b5bca8b092335d9ce87a201699ac374c3a3d8158da191ecb3e811f7e7eda",
+  "description": "Portable starter preset: brush_title",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "0c660f2bd3eff3150dd0040789abe2291613b9af319df870203d4f77a4913a5f",
+    "451ee21b1a2c80cbb57835faab41a6b62767d88d7b4a4fe7b273797a2c18ab42",
+    "27478ae361716dc900d211e4f393d072d600a30a8bfa782f93a4b04f3b9e63c8"
+  ],
+  "height": 720,
+  "name": "brush_title",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "7e13fb9e887969f4a34572fa4c891868d848fd58e9ac29a7b4b499dd7f407fb9",
+  "test_props": {
+    "text": "UNLEASHED"
+  },
+  "total_frames": 45,
+  "width": 1280
+}

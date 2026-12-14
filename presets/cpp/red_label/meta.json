@@ -1,0 +1,22 @@
+{
+  "binary_sha256": "7d0f0aa244d033b91b22468095d639d35048c8612da4fde0380494ccb01d2d09",
+  "description": "Portable starter preset: red_label",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "0c660f2bd3eff3150dd0040789abe2291613b9af319df870203d4f77a4913a5f",
+    "de3ffd1220c6188bc6bdb2ff2a77cd4834cc767b48405c9011acb90a455102f7",
+    "eed9c873c34465f251ef8d15f9947fe3f1e9e27ff19f57c3b9dc7f4e2583ea95"
+  ],
+  "height": 720,
+  "name": "red_label",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "bf38fb1b082acd207372ff94750cb9bf73d38796b2fe7045a2244a695e9427be",
+  "test_props": {
+    "text": "KEY POINT"
+  },
+  "total_frames": 45,
+  "width": 1280
+}

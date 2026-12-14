@@ -1,0 +1,42 @@
+{
+  "schema": "vf-rag-fewshots@1",
+  "usage": "Retrieve the relevant Good/Bad entries by tag/situation and inspect both the image and its paired context before directing.",
+  "examples": [
+    {
+      "id": "good-editorial-impact",
+      "label": "good",
+      "image": "good_boxless_subs.png",
+      "tags": ["hook", "myth-bust", "subtitle", "emphasis", "breathing-room"],
+      "situation": "Opening hook or myth-busting beat rejecting a common misconception.",
+      "spoken_line": "Give the model sharp tools, then get out of the way.",
+      "why": "Matte charcoal ground with wide breathing room, one single visual focal point (crimson tag + bold crossed-out word), and boxless white+black-stroke subtitles that stay effortless to read."
+    },
+    {
+      "id": "good-editorial-data",
+      "label": "good",
+      "image": "good_editorial_bars.png",
+      "tags": ["data", "comparison", "ratio", "pictogram", "motion-graphic"],
+      "situation": "Evidence or statistic beat comparing two numbers or a percentage.",
+      "spoken_line": "Clean editorial visuals beat cluttered slides every time.",
+      "why": "Flat high-contrast bars and a minimal 10-figure pictogram directly on the dark ground — zero glowing borders, zero container cards, instant comprehension in under 1 second."
+    },
+    {
+      "id": "bad-saas-slop",
+      "label": "bad",
+      "image": "bad_saas_slop.png",
+      "tags": ["anti-pattern", "slop", "cards", "neon", "clutter", "subtitle-box"],
+      "situation": "Explanatory beat turned into a generic AI dashboard slide.",
+      "spoken_line": "Cramped glowing SaaS cards & boxy subtitles.",
+      "why": "Neon cyan/magenta glassmorphism boxes, 15 unreadable bullet lines competing with narration, and a heavy rounded subtitle pill box that splits viewer attention."
+    },
+    {
+      "id": "bad-shimmer-boil",
+      "label": "bad",
+      "image": "bad_shimmer_boil.png",
+      "tags": ["anti-pattern", "artifact", "shimmer", "grain", "qa"],
+      "situation": "Dark matte scene rendered with aggressive per-frame grain jumps.",
+      "spoken_line": "vf qa catches frame-to-frame shimmer automatically (>= 3.5%).",
+      "why": "High-frequency 60Hz boiling grain (14.3% frame diff) creates fatiguing compression noise on dark backgrounds compared to calm 0.04% temporal stability."
+    }
+  ]
+}

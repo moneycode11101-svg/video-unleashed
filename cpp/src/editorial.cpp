@@ -1,0 +1,299 @@
+#include "render_detail.hpp"
+
+#include <numbers>
+
+namespace vf::scene {
+namespace {
+using XY = std::array<double, 2>;
+
+BLRgba32 shade(double alpha) {
+    return BLRgba32(uint32_t(std::round(255 * fraction(alpha))) << 24);
+}
+
+void segment(BLContext& ctx, const BLImage& image, BLRect rect, XY focus, double zoom,
+             bool contain = false, double radius = 0) {
+    double sx = rect.w / image.width(), sy = rect.h / image.height();
+    double scale = (contain ? std::min(sx, sy) : std::max(sx, sy)) * zoom;
+    auto w = image.width() * scale;
+    auto h = image.height() * scale;
+    double x = rect.x + (rect.w - w) * (w > rect.w ? focus[0] : .5);
+    double y = rect.y + (rect.h - h) * (h > rect.h ? focus[1] : .5);
+    ctx.save();
+    ctx.clip_to_rect(rect);
+    if (radius > 0) {
+        ctx.clip_to_rect(x, y, w, h);
+        BLPattern texture(image, BL_EXTEND_MODE_PAD, BLMatrix2D(scale, 0, 0, scale, x, y));
+        check(ctx.fill_round_rect(rect, radius, radius, texture), "Composite rounded frame");
+    } else {
+        check(ctx.blit_image(BLRect(x, y, w, h), image), "Composite image");
+    }
+    ctx.restore();
+}
+
+void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& shot) {
+    auto mode = shot.value("bg_mode", "editorial");
+    if (shot.contains("bg") && shot.at("bg").is_string()) {
+        ctx.save();
+        ctx.set_comp_op(BL_COMP_OP_SRC_COPY);
+        check(ctx.fill_all(color(shot.at("bg"))), "Initialize background");
+        ctx.restore();
+    } else if (mode == "editorial" || mode == "paper") {
+        double angle = 2 * std::numbers::pi * frame.tick / (24 * p.fps);
+        double dx = .008 * p.w * std::cos(angle);
+        double dy = .009 * p.h * std::sin(angle);
+        auto& ground = frame.ground ? frame.ground : p.background;
+        ctx.save();
+        ctx.set_comp_op(BL_COMP_OP_SRC_COPY);
+        check(ctx.blit_image(BLRect(dx - .012 * p.w, dy - .014 * p.h, 1.024 * p.w, 1.028 * p.h), ground),
+              "Composite background");
+        ctx.restore();
+        if (shot.contains("vignette") && shot.at("vignette") == false)
+            return;
+        ctx.fill_all(p.vignette);
+    } else {
+        ctx.fill_all(BLRgba32(0xff0b0b0d));
+    }
+}
+
+void grade(BLContext& ctx, const json& shot, const BLRect& full) {
+    auto style = shot.value("grade", shot.at("type") == "video" ? "editorial_broll" : "none");
+    if (style != "editorial_broll")
+        return;
+    ctx.save();
+    ctx.set_comp_op(BL_COMP_OP_SOFT_LIGHT);
+    ctx.fill_rect(full, BLRgba32(0x61c8913f));
+    ctx.set_comp_op(BL_COMP_OP_DARKEN);
+    ctx.fill_rect(full, BLRgba32(0x730d0a06));
+    ctx.restore();
+}
+
+void draw_media(BLContext& ctx, const Project& p, const Frame& frame, int i, int n) {
+    const auto& shot = *frame.shot;
+    const auto& kind = shot.at("type");
+    double w = p.w, h = p.h;
+    BLRect full(0, 0, w, h);
+    double u = std::min(w / 1920, h / 1080);
+    double t = i / p.fps, k = double(i) / std::max(1, n - 1);
+    auto cubic = [](double x) { return 1 - std::pow(1 - fraction(x), 3); };
+    if (kind == "preset") {
+        p.presets->draw(ctx, shot, i, n, p.fps, p.w, p.h);
+        return;
+    }
+    if (kind == "split") {
+        double cell = w / frame.media.size();
+        auto& sources = shot.at("images");
+        for (size_t j = 0; j < sources.size(); ++j) {
+            auto& src = sources.at(j);
+            BLRect dest(cell * j + 2, 0, cell - 4, h);
+            auto focus = src.is_object() ? src.value("focus", XY{.5, .5}) : XY{.5, .5};
+            auto zoom = src.is_object() ? src.value("zoom", 1.) : 1.;
+            segment(ctx, frame.media[j], dest, focus, zoom, src.is_object() && src.value("fit", "") == "contain");
+            if (shot.value("highlight_idx", -1) == int(j)) {
+                ctx.set_stroke_width(std::max(2., .02 * h));
+                ctx.stroke_rect(dest, BLRgba32(0xffffd441));
+            }
+        }
+        return;
+    }
+    if (kind == "card" && shot.contains("gradient")) {
+        const auto& colors = shot.at("gradient");
+        if (!colors.is_array() || colors.size() < 2)
+            throw std::invalid_argument("A gradient needs two or more colors");
+        BLGradient gradient(BLLinearGradientValues(0, 0, w, h));
+        for (size_t j = 0; j < colors.size(); ++j)
+            gradient.add_stop(double(j) / (colors.size() - 1), color(colors[j]));
+        ctx.fill_all(gradient);
+    }
+    if (frame.media.empty())
+        return;
+    const auto& image = frame.media.front();
+    double ratio = double(image.width()) / image.height();
+    auto focus = shot.value("focus", XY{.5, .5});
+    auto end = shot.value("focus_end", focus);
+    for (int j = 0; j < 2; ++j)
+        focus[j] += k * (end[j] - focus[j]);
+    bool contain = shot.value("fit", "cover") == "contain";
+    if (kind == "box" || kind == "card_meme") {
+        double pop = .88 + .12 * cubic(t / .6);
+        double bw = shot.value("box_w", 1152.) * u * pop, bh = shot.value("box_h", 648.) * u * pop;
+        if (!(bw > 0 && bh > 0))
+            throw std::invalid_argument("Invalid box dimensions");
+        double x = (w - bw) * .5, y = shot.value("box_y", 464.) * u + 6 * u * std::sin(t * 1.6) - bh * .5;
+        ctx.save();
+        ctx.set_global_alpha(fraction(t / .15));
+        for (int j = 10; j > 0; --j) {
+            double inset = j * 3 * u;
+            ctx.fill_round_rect(BLRoundRect(x - inset, y + 14 * u - inset, bw + 2 * inset, bh + 2 * inset,
+                                             10 * u + inset), BLRgba32(0x12000000));
+        }
+        if (kind == "card_meme")
+            ctx.fill_rect(x - 6 * u, y - 6 * u, bw + 12 * u, bh + 12 * u, BLRgba32(0xffffffff));
+        segment(ctx, image, BLRect(x, y, bw, bh), focus, 1 + .05 * k, contain, 10 * u);
+        ctx.restore();
+    } else if (kind == "meme" || kind == "card" || kind == "cut") {
+        double mh = shot.value("meme_h", 648.) * u;
+        double cy = shot.value("meme_y", 464.) * u, cx = w * .5;
+        if (kind == "card") {
+            double pop = t < .2 ? 1.15 * cubic(t / .2) : 1.15 - .15 * cubic((t - .2) * 7.5);
+            mh = std::min(648., 1152. / ratio) * u * pop * (1 + .045 * std::tanh(std::max(0., t - .33) * .63));
+        } else if (kind == "cut") {
+            double rise = cubic(t * 3.75), breath = std::sin(std::max(0., t - .27) * 1.11);
+            mh = 713 * u * ((1 + .05 * rise) / 1.05 + .01 * breath);
+            cy = h * .5 + (25 - 35 * rise - 8 * breath) * u;
+            cx = w * shot.value("x", .5) + 12 * u * breath;
+        }
+        if (mh <= 0)
+            return;
+        double mw = mh * ratio;
+        BLRect dst(cx - mw / 2, cy - mh / 2, mw, mh);
+        check(ctx.blit_image(dst, image), "Composite insert");
+        if (kind == "card") {
+            ctx.set_stroke_width(6 * u);
+            ctx.stroke_rect(dst, BLRgba32(0xffffffff));
+        }
+    } else if (kind == "character") {
+        segment(ctx, image, full, focus, 1.065 - .07 * cubic(t / .15));
+        BLGradient lower(BLLinearGradientValues(0, h * .55, 0, h));
+        lower.add_stop(0, shade(0));
+        lower.add_stop(1, shade(.78));
+        ctx.fill_all(lower);
+    } else {
+        double z0 = shot.value("_z0", 1.), z1 = shot.value("_z1", 1.);
+        double zoom = z0 + (z1 - z0) * k;
+        if (shot.value("scrim", "") == "blur" || shot.value("blur", 0.) > 0) {
+            double sigma = std::clamp(shot.value("blur", 30.) * u, 1., 300.);
+            int tw = std::max(2, int(w / (sigma * 1.75)));
+            int th = std::max(2, int(h / (sigma * 1.75)));
+            BLImage soft(tw, th, BL_FORMAT_PRGB32);
+            BLContext shrink(soft);
+            shrink.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+            shrink.fill_all(BLRgba32(0xff101012));
+            segment(shrink, image, BLRect(0, 0, tw, th), focus, zoom, contain);
+            check(shrink.end(), "Downsample scrim");
+            ctx.blit_image(full, soft);
+        } else {
+            segment(ctx, image, full, focus, zoom, contain);
+        }
+        grade(ctx, shot, full);
+    }
+}
+
+void accents(BLContext& ctx, const json& shot, double w, double h) {
+    auto ink = BLRgba32(0xfff33b37);
+    ctx.save();
+    ctx.set_stroke_width(std::max(2., h / 100));
+    ctx.set_stroke_caps(BL_STROKE_CAP_ROUND);
+    if (shot.contains("circle") && shot["circle"] != false) {
+        const auto& c = shot["circle"];
+        double x = .5, y = .5, r = .18;
+        if (c.is_array()) {
+            x = c.at(0); y = c.at(1); r = c.at(2);
+        } else if (c.is_object()) {
+            x = c.value("x", .5); y = c.value("y", .5); r = c.value("r", c.value("radius", .18));
+        }
+        ctx.stroke_circle(w * x, h * y, r * std::min(w, h), ink);
+    }
+    if (shot.contains("arrow") && shot["arrow"] != false) {
+        const auto& arrow = shot["arrow"];
+        XY a{.2, .2}, b{.5, .5};
+        if (arrow.is_array()) {
+            a = {arrow.at(0), arrow.at(1)};
+            b = {arrow.at(2), arrow.at(3)};
+        } else if (arrow.is_object()) {
+            a = arrow.value("from", a); b = arrow.value("to", b);
+        }
+        double x = a[0] * w, y = a[1] * h, tx = b[0] * w, ty = b[1] * h;
+        ctx.stroke_line(x, y, tx, ty, ink);
+        double theta = std::atan2(ty - y, tx - x);
+        for (double angle : {theta - .5, theta + .5})
+            ctx.stroke_line(tx, ty, tx - h * .05 * std::cos(angle), ty - h * .05 * std::sin(angle), ink);
+    }
+    ctx.restore();
+}
+}
+
+void prepare_background(Project& p) {
+    check(p.background.create(p.w, p.h, BL_FORMAT_PRGB32), "Allocate matte");
+    BLImageData data{};
+    check(p.background.make_mutable(&data), "Access matte");
+    uint32_t seed = 2026;
+    auto random = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return double(seed & 65535) / 65535 - .5;
+    };
+    int nx = p.w / 12 + 2, ny = p.h / 12 + 2;
+    std::vector<double> notes(nx * ny);
+    for (auto& v : notes)
+        v = (random() + random() + random()) * 8.;
+    for (int y = 0; y < p.h; ++y) {
+        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(data.pixel_data) + data.stride * y);
+        double dy = y * 2.0 / (p.h - 1) - 1.;
+        for (int x = 0; x < p.w; ++x) {
+            int i = (y / 12) * nx + x / 12;
+            double fx = (x % 12) / 12., fy = (y % 12) / 12.;
+            double grain = std::lerp(std::lerp(notes[i], notes[i + 1], fx),
+                                     std::lerp(notes[i + nx], notes[i + nx + 1], fx), fy);
+            double dx = x * 2.0 / (p.w - 1) - 1.;
+            int level = int(std::lround(24 + grain + 7.6 * random() - 6.5 * (dx * dx + dy * dy)));
+            row[x] = 0xff000002u + 0x010101u * std::clamp(level, 8, 52);
+        }
+    }
+    double x = p.w / 2., y = p.h / 2.;
+    auto alpha = p.data.value("editorial", json::object()).value("vignette_alpha", .22);
+    p.vignette = BLGradient(BLRadialGradientValues(x, y, x, y, std::hypot(p.w, p.h) * .58));
+    p.vignette.add_stop(.45, shade(0));
+    p.vignette.add_stop(.78, shade(alpha * .4));
+    p.vignette.add_stop(1, shade(alpha));
+}
+
+void compose(const Project& p, const Frame& frame, BLImage& target) {
+    const auto& shot = *frame.shot;
+    int i = frame.tick - shot.at("_start").get<int>();
+    int n = shot.at("_end").get<int>() - shot.at("_start").get<int>();
+    BLContext ctx;
+    check(ctx.begin(target), "Begin frame");
+    ctx.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+    backdrop(ctx, p, frame, shot);
+    draw_media(ctx, p, frame, i, n);
+    auto grain = shot.value("grain_alpha", shot.contains("src") ? .06 : 0.);
+    if (frame.grain && grain > 0) {
+        ctx.save();
+        ctx.set_global_alpha(fraction(grain));
+        ctx.set_comp_op(BL_COMP_OP_SCREEN);
+        ctx.blit_image(BLRect(0, 0, p.w, p.h), frame.grain);
+        ctx.restore();
+    }
+    auto scrim = shot.value("scrim", "");
+    double dim = shot.value("dim", scrim == "dim" ? .60 : scrim == "blur" ? .28 : 0.);
+    if (dim > 0)
+        ctx.fill_all(shade(dim > 1 ? dim / 100 : dim));
+    for (const auto& layer : frame.titles) {
+        if (!layer.bitmap)
+            continue;
+        if (&layer == &frame.titles.front() && shot.at("type") == "head") {
+            double t = i / p.fps;
+            double zoom = t < .133 ? 1.35 - .39 * fraction(t / .133) : .96 + .04 * fraction((t - .133) / .1);
+            double y = p.h * .5 - p.h * .016 * std::sin(std::max(0., t - .23) * .9);
+            if (shot.value("motion", "") == "drop") {
+                double hit = std::max(4., shot.value("hit_frame", p.fps * .36)) / p.fps;
+                double d = (t - hit) / .133;
+                y += p.h * (d < 0 ? -.13 * fraction(t / hit) : .074 * std::max(0., 1 - d));
+                zoom = 1;
+            }
+            double w = layer.bitmap.width() * zoom, h = layer.bitmap.height() * zoom;
+            ctx.blit_image(BLRect((p.w - w) * .5, y - h * .5, w, h), layer.bitmap);
+        } else {
+            ctx.blit_image(BLPointI(layer.x, layer.y), layer.bitmap);
+        }
+    }
+    accents(ctx, shot, p.w, p.h);
+    if (shot.contains("overlay_presets"))
+        for (const auto& item : shot.at("overlay_presets"))
+            p.presets->draw(ctx, item, i, n, p.fps, p.w, p.h);
+    if (frame.caption.bitmap)
+        check(ctx.blit_image(BLPointI(frame.caption.x, frame.caption.y), frame.caption.bitmap), "Draw subtitles");
+    check(ctx.end(), "Finish frame");
+}
+}

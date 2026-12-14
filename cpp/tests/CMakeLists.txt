@@ -1,0 +1,11 @@
+add_executable(vf-integration integration.cpp)
+set_target_properties(vf-integration PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(vf-integration PRIVATE vf-common blend2d Threads::Threads)
+add_test(NAME vf-contract COMMAND vf-integration --repo "${PROJECT_SOURCE_DIR}/..")
+set_tests_properties(vf-contract PROPERTIES TIMEOUT 180)
+
+add_executable(vf-analysis-tests analysis.cpp)
+set_target_properties(vf-analysis-tests PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(vf-analysis-tests PRIVATE vf-common blend2d Threads::Threads)
+add_test(NAME vf-analysis COMMAND vf-analysis-tests $<TARGET_FILE:vf-core>)
+set_tests_properties(vf-analysis PROPERTIES TIMEOUT 90)

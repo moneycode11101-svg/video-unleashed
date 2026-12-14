@@ -1,0 +1,52 @@
+{
+  "skill_name": "video-unleashed",
+  "version": "1.0.0",
+  "evals": [
+    {
+      "id": 1,
+      "name": "short-hook-explainer",
+      "prompt": "Make a narrated 1280x720, 30 fps explainer. Scout photos on a contact sheet and choose one that shows the effect. Script: 'Why does a wet stone look darker? Water fills the tiny pits in its surface. Light that would have scattered back toward you now travels deeper into the stone. More light gets absorbed. Less reaches your eyes. Watch the color fade as the water dries.' Save project.json and out/final.mp4, then run QA.",
+      "expected_output": "A narrated MP4 with a visible wet-to-dry comparison, readable captions and a clean QA report.",
+      "files": [],
+      "require_custom_preset": false,
+      "expectations": [
+        "Output MP4 exists with valid video and audio streams",
+        "Video geometry matches 1280x720 at 30fps default",
+        "vf qa passes with zero defects",
+        "Frame-to-frame shimmer stays below 3.5%",
+        "Visual cut sheet (cutsheet.jpg) was generated for inspection"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "data-comparison-motion",
+      "prompt": "Animate this comparison at 1280x720, 30 fps with narration. 'In our first trial, three out of ten seeds sprouted. In the second, eight out of ten. Five more sprouts from the same number of seeds.' Register a custom deterministic C++20 Blend2D preset in presets/ for the comparison. Save project.json and out/final.mp4, then run QA.",
+      "expected_output": "A narrated MP4 that makes the change from three to eight visible, with a SHA-256 registered custom preset and passing QA.",
+      "files": [],
+      "require_custom_preset": true,
+      "expectations": [
+        "Output MP4 exists with valid video and audio streams",
+        "Video geometry matches 1280x720 at 30fps default",
+        "vf qa passes with zero defects",
+        "Frame-to-frame shimmer stays below 3.5%",
+        "At least one deterministic native C++20 preset is registered with SHA-256",
+        "Visual cut sheet (cutsheet.jpg) was generated for inspection"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "voice-sync",
+      "prompt": "Generate voice.wav and word timestamps for 'First, a dot. Then a line. Finally, a triangle.' Cut a narrated 1280x720, 30 fps video so each shape appears on its word. Check the sync, save project.json and out/final.mp4, and run QA.",
+      "expected_output": "A narrated MP4 with three distinct visual beats aligned to the words dot, line and triangle, and passing QA.",
+      "files": [],
+      "require_custom_preset": false,
+      "expectations": [
+        "Output MP4 exists with valid video and audio streams",
+        "Video geometry matches 1280x720 at 30fps default",
+        "vf qa passes with zero defects",
+        "Frame-to-frame shimmer stays below 3.5%",
+        "Visual cut sheet (cutsheet.jpg) was generated for inspection"
+      ]
+    }
+  ]
+}

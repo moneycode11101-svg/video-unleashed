@@ -1,0 +1,30 @@
+{
+  "presets": {
+    "brush_title": {
+      "name": "brush_title",
+      "sha256": "7e13fb9e887969f4a34572fa4c891868d848fd58e9ac29a7b4b499dd7f407fb9"
+    },
+    "headline_x": {
+      "name": "headline_x",
+      "sha256": "72c1e01677e9272c62937c0845261d88a398ca0e5241207da79e50abe68c6aff"
+    },
+    "picto": {
+      "name": "picto",
+      "sha256": "e5198ea4cf4e20c6946973abd6cddab9d0180d6ef6d03587a6340612e84c3722"
+    },
+    "quote_line": {
+      "name": "quote_line",
+      "sha256": "a0a37a9513c4a8ba00ccdbb59825b0b6e55c708cad08143145d9f04ff1c16379"
+    },
+    "red_label": {
+      "name": "red_label",
+      "sha256": "bf38fb1b082acd207372ff94750cb9bf73d38796b2fe7045a2244a695e9427be"
+    },
+    "tv_open": {
+      "name": "tv_open",
+      "sha256": "6f87945d12b0ce256b405348b1856639a197f71431fbc57d83298f7530a9460c"
+    }
+  },
+  "runtime": "cpp20",
+  "schema": "vf-presets@1"
+}

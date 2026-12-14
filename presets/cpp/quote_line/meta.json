@@ -1,0 +1,22 @@
+{
+  "binary_sha256": "29074d8a8f4dc71512387fc6d1ff2cac23167d26a1e0b6fe4b1964f3a08582c4",
+  "description": "Portable starter preset: quote_line",
+  "deterministic": true,
+  "fps": 30,
+  "frame_hashes": [
+    "0c660f2bd3eff3150dd0040789abe2291613b9af319df870203d4f77a4913a5f",
+    "51ac3f7108749b1615cc4928d2b5448768b19efda957318146000484a17e0855",
+    "a5cf9a5e04151744af585884e3e0ac3eebf0a0f02685840d03b83effb040c31b"
+  ],
+  "height": 720,
+  "name": "quote_line",
+  "pixel_format": "BGRA-premultiplied",
+  "probe_count": 2,
+  "runtime": "cpp20",
+  "sha256": "a0a37a9513c4a8ba00ccdbb59825b0b6e55c708cad08143145d9f04ff1c16379",
+  "test_props": {
+    "text": "Give the model sharp tools."
+  },
+  "total_frames": 45,
+  "width": 1280
+}
