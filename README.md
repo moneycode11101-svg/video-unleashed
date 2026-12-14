@@ -20,6 +20,8 @@ Research · Direct · Render · Evaluate · Iterate
 [![npm dependencies](https://img.shields.io/badge/npm%20dependencies-0-2ea44f?style=flat-square)](package.json)
 [![MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
+**English** · [한국어](README.ko.md)
+
 [Quickstart](#quickstart) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
 
 </div>
