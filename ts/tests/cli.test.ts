@@ -125,3 +125,16 @@ test('a generator that does not produce an image cannot claim an old output', t 
   assert.match(result.stderr, /no new image/i)
   assert.deepEqual(readFileSync(existing), before)
 })
+
+test('legacy launcher is explicit, forwards literal args and preserves exit codes', t => {
+  const { cli, tool } = fixture(t)
+  const legacy = tool('legacy Python launcher', 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(2)')
+  const args = ['render', '--project', 'a job/한국어 $(exit 99).json', '--out', 'out']
+  const native = tool('native', 'process.exit(17)')
+  const vars = { VU_LEGACY_BIN: legacy, VU_CORE_BIN: native }
+  const result = cli(['--legacy', ...args], 2, vars)
+  assert.deepEqual(JSON.parse(result.stdout), args)
+  cli(args, 17, vars)
+  assert.match(cli(['--legacy', ...args], 1, { VU_LEGACY_BIN: 'relative' }).stderr, /VU_LEGACY_BIN/)
+  assert.match(cli(['--legacy', ...args], 1, { ...vars, VU_LEGACY_ACTIVE: '1' }).stderr, /Recursive/)
+})

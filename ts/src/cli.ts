@@ -1,9 +1,10 @@
-import { runCore } from './core.ts'
+import { runCore, runLegacy } from './core.ts'
 
 const native = new Set(['render', 'register-preset', 'qa', 'analyze', 'twin', 'sheet'])
 
 const usage = [
   'Usage: vf <command> [arguments]',
+  '  vf --legacy <command> [arguments]  (explicit VU_LEGACY_BIN checkout)',
   '  research   scout       library     tts          transcribe',
   '  cutout     plan        sim         twin         register-preset',
   '  render     qa          analyze     sheet',
@@ -18,6 +19,10 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<numb
   if (command === '--help' || command === '-h') {
     console.log(usage)
     return 0
+  }
+  if (command === '--legacy') {
+    if (!tail.length) throw new Error('Expected a command after --legacy')
+    return runLegacy(tail)
   }
   if (native.has(command)) return runCore(args)
   switch (command) {

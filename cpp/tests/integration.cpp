@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <fcntl.h>
 #include <spawn.h>
 #include <stb_image.h>
@@ -268,10 +269,25 @@ struct Fixture {
               metrics.at("total_frames") == 90 && metrics.at("max_shimmer_pct").get<double>() < 3.5, "QA contract");
         jpeg(out / "cutsheet.jpg");
         const auto positional = dir / "pass-positional";
-        expect({exe, "qa", movie, "--project", project, "--out", positional, "--fonts", dir / "fonts"});
+        const auto fonts = dir / "qa-fonts";
+        fs::create_directories(fonts);
+        std::vector<fs::path> font_candidates;
+        if (const char* env = std::getenv("VU_FONTS_DIR"))
+            font_candidates.emplace_back(fs::path(env) / "sans.ttf");
+        for (const char* font : {"/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                                "/System/Library/Fonts/Supplemental/Arial.ttf",
+                                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"})
+            font_candidates.emplace_back(font);
+        auto candidate = std::find_if(font_candidates.begin(), font_candidates.end(),
+                                      [](const auto& font) { return fs::is_regular_file(font); });
+        check(candidate != font_candidates.end(), "QA font fixture unavailable");
+        fs::copy_file(*candidate, fonts / "sans.ttf");
+        expect({exe, "qa", movie, "--project", project, "--out", positional, "--fonts", fonts});
         const auto alternate = read_json(positional / "qa_report.json");
-        check(alternate.at("total_frames") == 90 && alternate.contains("font") &&
-              !alternate.at("font").get<std::string>().empty(), "Positional QA/font telemetry");
+        check(alternate.at("total_frames") == 90 && alternate.at("font") == "sans.ttf",
+              "Positional QA/custom font telemetry");
         expect({exe, "analyze", "cutsheet", movie, "--out", dir / "render-cuts"});
         expect({exe, "analyze", "stutter", movie, "--json"});
         expect({exe, "analyze", "motion", movie, "--from", "0", "--to", "90", "--mode", "luma", "--fit", "--json"});
