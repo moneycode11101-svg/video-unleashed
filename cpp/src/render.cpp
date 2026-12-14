@@ -45,6 +45,8 @@ void codec_options(Strings& cmd, const std::string& encoder) {
     append(cmd, {"-c:v", encoder});
     if (encoder == "h264_videotoolbox")
         append(cmd, {"-allow_sw", "0", "-b:v", "12M"});
+    else if (encoder == "h264_nvenc")
+        append(cmd, {"-preset", "p4", "-cq", "19", "-b:v", "0"});
     else if (encoder == "libx264")
         append(cmd, {"-preset", "veryfast", "-crf", "19"});
     else
@@ -807,18 +809,22 @@ int verify_video(const fs::path& path, int total, double fps) {
 std::string select_encoder(const std::string& requested, int w, int h, double fps) {
     if (requested == "libx264")
         return requested;
-    if (requested != "auto" && requested != "h264_videotoolbox")
+    if (requested != "auto" && requested != "h264_videotoolbox" && requested != "h264_nvenc")
         throw std::invalid_argument("Invalid --encoder");
 #ifdef __APPLE__
+    const std::string hardware = "h264_videotoolbox";
+#else
+    const std::string hardware = "h264_nvenc";
+#endif
+    const auto candidate = requested == "auto" ? hardware : requested;
     Strings test{"ffmpeg", "-nostdin", "-v", "quiet", "-f", "lavfi", "-i",
                  "color=s=" + std::to_string(w) + "x" + std::to_string(h) + ":r=" + decimal(fps), "-frames:v", "3"};
-    codec_options(test, "h264_videotoolbox");
+    codec_options(test, candidate);
     append(test, {"-f", "null", "-"});
     if (!run(test))
-        return "h264_videotoolbox";
-#endif
+        return candidate;
     if (requested != "auto")
-        throw std::runtime_error("Requested hardware encoder unavailable");
+        throw std::runtime_error("Requested hardware encoder unavailable: " + candidate);
     return "libx264";
 }
 

@@ -25,6 +25,8 @@ const calls = [
   ['render', '--project', 'a job/project.json', '--out', 'out', '--fonts', 'f', '--presets-dir', 'presets', '--trust-preset', 'a=' + pin, '--trust-preset', 'b=' + pin, '--encoder', 'auto', '--workers', '3'],
   ['register-preset', '--name', 'shape', '--part', 'part.cpp', '--trust-sha256', pin, '--meta', 'm.json', '--props', 'p.json', '--presets-dir', 'presets'],
   ['qa', '--video', 'file.mp4', '--project', 'project.json', '--out', 'out', '--motion-strips', '8'],
+  ['qa', 'file.mp4', '--out', 'out', '--fonts', 'font dir'],
+  ['render', '--project', 'project.json', '--out', 'out', '--encoder', 'h264_nvenc'],
   ['analyze', 'cutsheet', 'file.mp4', '--out', 'out', '--every', '2.5', '--threshold', '0.28'],
   ['analyze', 'stutter', 'file.mp4', '--from', '0', '--to', '4', '--roi', '1,2,3,4', '--json'],
   ['analyze', 'motion', 'file.mp4', '--from', '0', '--to', '63', '--mode', 'color', '--rgb', '117,120,250', '--tol', '35', '--fit', '--json'],

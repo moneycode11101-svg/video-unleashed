@@ -29,8 +29,13 @@ void collect_jpeg(void* ctx, void* data, int n) {
     dst.insert(dst.end(), p, p + n);
 }
 
-BLFont sheet_font() {
+std::pair<BLFont, fs::path> sheet_font(const fs::path& fonts_dir) {
     std::vector<fs::path> fonts;
+    if (!fonts_dir.empty()) {
+        const auto path = fs::absolute(fonts_dir) / "sans.ttf";
+        if (fs::is_regular_file(path))
+            fonts.push_back(asset_path({}, path));
+    }
     if (auto* dir = std::getenv("VU_FONTS_DIR")) fonts.emplace_back(fs::path(dir) / "sans.ttf");
     for (const auto* name : {"/System/Library/Fonts/AppleSDGothicNeo.ttc",
                              "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -42,7 +47,7 @@ BLFont sheet_font() {
         BLFontFace face;
         BLFont font;
         if (fs::is_regular_file(path) && !face.create_from_file(path.c_str(), BL_FILE_READ_MMAP_ENABLED) &&
-            !font.create_from_face(face, 15.5f)) return font;
+            !font.create_from_face(face, 15.5f)) return {std::move(font), path};
     }
     throw std::runtime_error("No sheet font found; set VU_FONTS_DIR with sans.ttf");
 }
@@ -122,8 +127,8 @@ void save_jpg(const fs::path& path, const Image& image, int quality) {
     atomic_bytes(path, bytes.data(), bytes.size());
 }
 
-void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
-                   const fs::path& path, int cols, int tile_w, int tile_h) {
+fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
+                       const fs::path& path, int cols, int tile_w, int tile_h, const fs::path& fonts_dir) {
     if (tiles.empty() || tiles.size() != labels.size() || cols < 1 ||
         tile_w < 1 || tile_h < 1 || tiles.size() > 65535)
         throw std::invalid_argument("Invalid contact sheet layout");
@@ -133,7 +138,7 @@ void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
         throw std::invalid_argument("Contact sheet too large; increase sample interval");
     Image out(cols * tile_w, rows * (tile_h + 24));
     std::fill(out.rgb.begin(), out.rgb.end(), 17);
-    const auto font = sheet_font();
+    const auto [font, font_path] = sheet_font(fonts_dir);
     for (size_t i = 0; i < tiles.size(); ++i) {
         const auto& tile = tiles[i];
         check_image(tile);
@@ -151,5 +156,6 @@ void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
         draw_label(out, x, y + tile_h, tile_w, labels[i], font);
     }
     save_jpg(path, out, 92);
+    return font_path;
 }
 }

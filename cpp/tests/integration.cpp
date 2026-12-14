@@ -256,7 +256,8 @@ struct Fixture {
             check(data.at(key).is_number() && data.at(key).get<double>() > 0, std::string("Missing timing: ") + key);
         check(data.at("verified_video_packets") == 90 && data.at("total_frames") == 90 &&
               data.at("duration_sec") == 3 && data.at("workers") == 2 &&
-              (data.at("encoder") == "libx264" || data.at("encoder") == "h264_videotoolbox"), "Telemetry values");
+              (data.at("encoder") == "libx264" || data.at("encoder") == "h264_videotoolbox" ||
+               data.at("encoder") == "h264_nvenc"), "Telemetry values");
     }
 
     void positive_qa(const fs::path& movie) const {
@@ -266,6 +267,11 @@ struct Fixture {
         check(metrics.at("status") == "PASS" && metrics.at("defects") == json::array() &&
               metrics.at("total_frames") == 90 && metrics.at("max_shimmer_pct").get<double>() < 3.5, "QA contract");
         jpeg(out / "cutsheet.jpg");
+        const auto positional = dir / "pass-positional";
+        expect({exe, "qa", movie, "--project", project, "--out", positional, "--fonts", dir / "fonts"});
+        const auto alternate = read_json(positional / "qa_report.json");
+        check(alternate.at("total_frames") == 90 && alternate.contains("font") &&
+              !alternate.at("font").get<std::string>().empty(), "Positional QA/font telemetry");
         expect({exe, "analyze", "cutsheet", movie, "--out", dir / "render-cuts"});
         expect({exe, "analyze", "stutter", movie, "--json"});
         expect({exe, "analyze", "motion", movie, "--from", "0", "--to", "90", "--mode", "luma", "--fit", "--json"});
