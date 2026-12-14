@@ -201,6 +201,7 @@ public:
                       std::min(width / 1920.0, height / 1080.0), job.c_str(), fonts.c_str(), &props,
                       art::number, art::string, art::color, art::quote, art::text, art::image, art::film,
                       art::image_tinted};
+        art::ImageScope images;
         BLContextCookie cookie{};
         require(ctx.save(cookie) == BL_SUCCESS, "Preset context save failed");
         try {
@@ -376,7 +377,10 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
     if (required.empty()) return sha256("");
     const auto index = read_json(root_ / "index.json");
     registry_schema(index);
-    std::string signature = sha256(index.dump());
+    // A new unrelated preset must not invalidate already rendered shots.
+    // Validate the registry, then fingerprint only the entries this draw uses.
+    json signature{{"schema", index.at("schema")}, {"runtime", index.at("runtime")},
+                   {"presets", json::object()}};
     std::map<std::string, std::string> sources;
     for (const auto& name : required) {
         const auto dir = root_ / name;
@@ -393,7 +397,7 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
                     "Registered preset binary changed: " + name);
         }
         sources[name] = read_source(dir / "part.cpp", digest);
-        signature += sha256(meta.dump()) + digest;
+        signature["presets"][name] = {{"entry", entry}, {"meta", meta}, {"source_sha256", digest}};
     }
     if (load) {
         std::map<std::string, std::shared_ptr<Module>> ready;
@@ -401,7 +405,7 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
             ready.emplace(name, std::make_shared<Module>(compile_verified(source, trust_.at(name))));
         modules_.swap(ready);
     }
-    return sha256(signature);
+    return sha256(signature.dump());
 }
 
 std::string PresetRegistry::validate(const json& shots) { return inspect(shots, false); }

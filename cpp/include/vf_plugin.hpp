@@ -25,6 +25,8 @@ struct VfFrameCtx {
     uint32_t (*color)(const void*, const char*, uint32_t);
     const char* (*quote)(const void*, const char*, double, double*);
     double (*text)(BLContext*, const VfFrameCtx*, const VfText*);
+    // Returned image/film/tint pointers stay valid until this vf_render_frame
+    // call returns, including cache eviction. Do not retain them across calls.
     const BLImage* (*image)(const VfFrameCtx*, const char*, bool);
     const BLImage* (*film)(const VfFrameCtx*, const char*, double, uint32_t);
     const BLImage* (*image_tinted)(const VfFrameCtx*, const char*, uint32_t, bool);

@@ -294,7 +294,7 @@ export function simulate(project: string, fonts?: string) {
       checkAsset(key + (key === 'texture' ? '.png' : '.mp4'),null,{},true,undefined,base)
     }
   }
-  const spans: {start:number,end:number,first:number,last:number}[] = []
+  const composition = new Map<string, {type:string,shot_count:number,duration_sec:number}>()
   let total = 0, previous = 0
   for (const [index,shot] of shots.entries()) {
     const n = index+1, where = 'Shot ' + n, kind = shot.type ?? shot.kind
@@ -305,15 +305,11 @@ export function simulate(project: string, fonts?: string) {
       warnings.push({code:'invalid_duration',shot:n,start:a,end:b})
     previous = b
     total = Math.max(total, b)
-    const meme = kind === 'card_meme' || kind === 'meme' || kind === 'card' && 'src' in shot
-    if (meme && b-a > 3.500001) warnings.push({code:'meme_duration',shot:n,duration_sec:b-a})
-    if ((kind === 'preset' || kind === 'card') && !meme && b > a) {
-      const last = spans.at(-1)
-      if (last && last.last+1 === n && last.end >= a-.000001) {
-        last.end = Math.max(last.end,b)
-        last.last = n
-      } else spans.push({start:a,end:b,first:n,last:n})
-    }
+    const type = typeof kind === 'string' ? kind : 'unknown'
+    const usage = composition.get(type) ?? {type,shot_count:0,duration_sec:0}
+    usage.shot_count++
+    usage.duration_sec += Math.max(0,b-a)
+    composition.set(type,usage)
     if (mediaKinds.has(kind) || 'src' in shot) checkAsset(shot.src,n,shot)
     if (kind === 'split') {
       if (!Array.isArray(shot.images) || ![2,3].includes(shot.images.length)) warnings.push({code:'invalid_split',shot:n})
@@ -354,33 +350,39 @@ export function simulate(project: string, fonts?: string) {
     }
     checkText(row?.text ?? row?.word ?? row,null,size,index+1)
   }
-  for (const span of spans)
-    if (span.end-span.start > 12.000001) warnings.push({code:'ppt_streak',shot:span.first,last_shot:span.last,duration_sec:span.end-span.start})
-  const sounds: [number,number][] = []
+  const sounds: {src:string,start:number,end:number|null}[] = []
   for (const key of ['voice_wav','bgm','sfx']) {
     const group = data[key] ?? []
     for (const value of Array.isArray(group) ? group : [group]) {
       const track = typeof value === 'string' ? {src:value} : value
       if (!checkAsset(track?.src,null,track,false) || key !== 'sfx' || asNumber(track.volume ?? .7,key) <= 0) continue
       const at = asNumber(track.start ?? track.at ?? 0,key)
-      let end = Math.min(asNumber(track.end ?? total,key),at+asNumber(track.duration ?? total,key))
-      if (!('duration' in track) && !('end' in track) && !track.loop) end = at
-      if (at >= 0 && at < total) sounds.push([at,Math.min(total,Math.max(at,end))])
+      const end = Math.min(asNumber(track.end ?? total,key),at+asNumber(track.duration ?? total,key))
+      const timed = 'duration' in track || 'end' in track || track.loop
+      if (at >= 0 && at < total)
+        sounds.push({src:track.src,start:at,end:timed ? Math.min(total,Math.max(at,end)) : null})
     }
   }
-  let cursor = 0
-  sounds.sort(([a],[b]) => a-b)
-  sounds.push([total,total])
-  for (const [a,b] of sounds) {
-    if (a-cursor >= 20) warnings.push({code:'sfx_gap',start:cursor,end:a,duration_sec:a-cursor})
-    cursor = Math.max(cursor,b)
+  sounds.sort((a,b) => a.start-b.start)
+  const soundSpans: {start:number,end:number}[] = []
+  for (const {start,end} of sounds) {
+    if (end === null || end <= start) continue
+    const previous = soundSpans.at(-1)
+    if (previous && start <= previous.end) previous.end = Math.max(previous.end,end)
+    else soundSpans.push({start,end})
   }
-  const ppt = spans.reduce((sum,span) => sum+span.end-span.start,0)
-  const penalty:Record<string,number> = {shot_gap:15,shot_overlap:15,invalid_duration:20,missing_asset:15}
+  // Score only explicit technical evidence. Informational diagnostics, such as
+  // an estimated font metric or a small source image, are not aesthetic grades.
+  const penalty:Record<string,number> = {
+    invalid_geometry:20, shot_gap:15, shot_overlap:15, invalid_duration:20, missing_asset:15,
+    invalid_split:15, invalid_caption_timing:15, empty_head:5, head_overflow:5, caption_overflow:5
+  }
   return {
-    sim_score: Math.max(0,100-warnings.reduce((sum,row) => sum+(penalty[row.code] ?? 5),0)),
+    sim_score: Math.max(0,100-warnings.reduce((sum,row) => sum+(penalty[row.code] ?? 0),0)),
+    score_scope: 'technical_preflight',
     duration_sec: total, shot_count: shots.length, shot_density: total > 0 ? shots.length*60/total : 0,
-    shot_density_unit: 'shots/min', ppt_sec: ppt, ppt_ratio: total > 0 ? Math.min(1,ppt/total) : 0,
+    shot_density_unit: 'shots/min', composition: {by_type:[...composition.values()]},
+    sfx: {timing_basis:'declared',events:sounds,declared_spans:soundSpans},
     font:basename(chosen.get(style.font || '') || 'estimated'), warnings, overlay_checks:overlays,
     elapsed_ms: performance.now()-startTime
   }

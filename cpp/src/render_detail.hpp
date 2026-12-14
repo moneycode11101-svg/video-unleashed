@@ -53,6 +53,8 @@ void prepare_type(Project& p);
 std::vector<TextLayer> titles_for(const Project& p, const json& shot, const Args& args);
 std::string caption_for(const Project& p, const json& shot, int frame);
 TextLayer subtitle(const Project& p, const json& shot, const std::string& text);
+bool uses_backdrop(const json& shot);
+double grain_alpha(const json& shot);
 void prepare_background(Project& p);
 void blur_image(BLImage& target, double sigma);
 void compose(const Project& p, const Frame& frame, BLImage& target);

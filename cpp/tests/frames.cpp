@@ -235,6 +235,36 @@ void video_roi_and_scale(const std::string& exe, const fs::path& base) {
     check(snapshot(scaled_out) == before, "Invalid scaled ROI changed committed output");
 }
 
+void unused_plates(const std::string& exe, const fs::path& base) {
+    // Optional plates are valid paths but cannot be decoded. They must remain
+    // unused for an explicit background with grain disabled, including a hold.
+    const std::string invalid = "decoder must not open an unused plate";
+    for (const char* file : {"bg-black.mp4", "paint-grain.mp4"})
+        atomic_bytes(base / "assets" / file, invalid.data(), invalid.size());
+    const auto project = base / "project.json", out = base / "out";
+    auto spec = json::parse(R"({
+      "width":128,"height":96,"fps":12,"grain_alpha":0,
+      "shots":[
+        {"type":"bg","bg":"#123456","start":0,"end":0.5},
+        {"type":"blank","hold":true,"grain_alpha":1,"start":0.5,"end":1}
+      ]
+    })");
+    write_json(project, spec);
+    const auto result = extract(exe, project, out, "0,5,6,11", {"--workers", "2"});
+    for (const auto& image : result.images) solid(image, {18, 52, 86});
+    const auto before = snapshot(out);
+
+    spec["shots"][0].erase("bg");
+    write_json(project, spec);
+    check(run(command(exe, project, out, "0")) == 1 && snapshot(out) == before,
+          "A used invalid backdrop was ignored or changed committed output");
+    spec["shots"][0]["bg"] = "#123456";
+    spec["shots"][0]["grain_alpha"] = 1;
+    write_json(project, spec);
+    check(run(command(exe, project, out, "0")) == 1 && snapshot(out) == before,
+          "A used invalid grain plate was ignored or changed committed output");
+}
+
 void selected_workers(const std::string& exe, const fs::path& base) {
     const auto project = base / "project.json";
     write_json(project, json::parse(R"({
@@ -283,10 +313,11 @@ int main(int argc, char** argv) {
         const auto base = fs::canonical(scratch.path());
         colors_and_publication(exe, base / "colors");
         video_roi_and_scale(exe, base / "video");
+        unused_plates(exe, base / "plates");
         selected_workers(exe, base / "workers");
         preset_trust(exe, repo, base / "preset");
         std::cout << "Frame extraction regressions passed: RGB/alpha, ordering, hashes, immutable publication, "
-                     "ROI/scale, sparse video, worker limits, preset trust, rejection\n";
+                     "ROI/scale, sparse video, unused plates, worker limits, preset trust, rejection\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Frame extraction regression: " << error.what() << '\n';

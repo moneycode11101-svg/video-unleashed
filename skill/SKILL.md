@@ -6,11 +6,11 @@ description: Research, measure, create, review and benchmark videos from scripts
 # video-unleashed
 
 ## Core (5 lines)
-1. Start at **1280×720 and 30 fps**.
-2. Match the spoken line to Good and Bad examples in `references/fewshots/catalog.json`.
-3. Measure reference motion and inspect a scout sheet before choosing media.
-4. Time each shot to speech and write C++20 Blend2D presets (`part.cpp`) when the idea calls for them.
-5. Review `vf qa`, `cutsheet.jpg` and audio together, then fix and rerender.
+1. Choose the canvas and frame rate for the brief; use scaled previews to iterate.
+2. Match the spoken line and context to Good and Bad examples in `references/fewshots/catalog.json`.
+3. Measure reference motion and inspect a scout sheet when they inform the edit.
+4. Choose shot timing in context; write C++20 Blend2D presets (`part.cpp`) when the idea calls for them.
+5. Inspect frames, motion and audio; fix technical defects and judge visual direction in context.
 
 ## Tools & Paths
 - `node skill/scripts/doctor.ts` · [.env.example](../.env.example)
@@ -20,5 +20,6 @@ description: Research, measure, create, review and benchmark videos from scripts
 - `vf plan job/shots.tsv` · `vf sim job/project.json` · `vf twin job/project.json --out job/preview`
 - `vf register-preset --name NAME --part part.cpp --trust-sha256 SHA` · [starter C++20 presets](../presets/cpp/index.json) · [plugin ABI](../cpp/include/vf_plugin.hpp)
 - `vf render --project job/project.json --out job/out` · add `--presets-dir presets/cpp --trust-preset NAME=SHA` for reviewed code
+- `vf frames --project job/project.json --frames 0,30,89 --out job/inspect` · add `--roi X,Y,W,H` or `--scale FACTOR`
 - `vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa` · [eye.ts](scripts/eye.ts) · [runner.ts](scripts/runner.ts)
 - [Good/Bad examples](references/fewshots/catalog.json) · [evals.json](evals/evals.json) · [grade_run.ts](scripts/grade_run.ts) · [benchmark.ts](scripts/benchmark.ts)

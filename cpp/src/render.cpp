@@ -696,12 +696,7 @@ class Producer {
     std::string last_text;
     int last_anchor = -1, last_shot = -1;
 public:
-    Producer(const Args& args, const Project& p) : args(args), p(p) {
-        if (!p.bg_video.empty())
-            ground = std::make_unique<Clip>(p.bg_video, p.w, p.h, p.total, p.fps, 0., true, true);
-        if (!p.grain_video.empty())
-            grain = std::make_unique<Clip>(p.grain_video, p.w / 2, p.h / 2, p.total, p.fps, 0., true, true);
-    }
+    Producer(const Args& args, const Project& p) : args(args), p(p) {}
 
     Frame next(int frame) {
         const auto& shots = p.data.at("shots");
@@ -737,10 +732,16 @@ public:
         f.shot = &shot;
         for (auto& clip : media)
             f.media.push_back(clip->frame(tick - start));
-        if (ground)
+        if (!p.bg_video.empty() && scene::uses_backdrop(shot)) {
+            if (!ground)
+                ground = std::make_unique<Clip>(p.bg_video, p.w, p.h, p.total, p.fps, 0., true, true);
             f.ground = ground->frame(tick);
-        if (grain)
+        }
+        if (!p.grain_video.empty() && scene::grain_alpha(shot) > 0) {
+            if (!grain)
+                grain = std::make_unique<Clip>(p.grain_video, p.w / 2, p.h / 2, p.total, p.fps, 0., true, true);
             f.grain = grain->frame(tick);
+        }
         f.titles = titles;
         f.caption = caption;
         return f;

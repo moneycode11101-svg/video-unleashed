@@ -22,7 +22,7 @@
 
 [English](README.md) · **한국어**
 
-[빠른 시작](#빠른-시작) · [아키텍처](#아키텍처) · [벤치마크](#벤치마크) · [에이전트 스킬](skill/SKILL.md) · [평가](#하네스-평가)
+[빠른 시작](#빠른-시작) · [청사진](BLUEPRINT.md) · [아키텍처](#아키텍처) · [벤치마크](#벤치마크) · [에이전트 스킬](skill/SKILL.md) · [평가](#하네스-평가)
 
 </div>
 
@@ -73,7 +73,9 @@ flowchart TD
     C --> D["Plan · sim · twin"]
     D --> E["C++20 / Blend2D 렌더링"]
     E --> F["FFmpeg · MP4"]
+    E --> K["무손실 프레임 · ROI"]
     F --> G["QA · 프레임 시트 · 음성 검토"]
+    K --> G
     G -->|수정 및 재렌더링| C
     H["맥락 기반 Good / Bad 사례"] --> C
     I["C++20 네이티브 VFX 플러그인"] --> E
@@ -87,6 +89,8 @@ flowchart TD
 | 네이티브 코어 | [C++20 + Blend2D](cpp/) | SIMD/JIT 래스터화, 렌더링, 모션 분석, QA, 누끼, 시트, 캐시 프리뷰 및 FFmpeg 하드웨어/소프트웨어 인코딩 |
 | 제어 계층 | [Node 24 TypeScript](ts/) | CLI, 리서치, 소스 탐색, 미디어 준비, 내레이션, 타임라인 계획, 시뮬레이션, 평가. npm 패키지와 TypeScript 빌드 단계 없음 |
 | 선택적 ML | [Python 어댑터](py_adapters/) | faster-whisper 음성 인식과 rembg 신경망 기반 매팅. 네이티브 렌더링·QA·분석 경로에는 Python이 필요하지 않음 |
+
+[청사진](BLUEPRINT.md)은 창작, 관찰·수정, 평가의 세 루프를 연결합니다. 출력 규격은 제작 의도에 맞추고, 축소 프리뷰로 반복 비용을 낮춥니다. `vf sim` 점수는 기술적 사전 점검을 나타내며, 장면 구성과 선언된 효과음 시간은 중립적인 측정값으로 제공합니다. 장면 길이·종류·무음에 미감 점수를 부과하지 않습니다.
 
 ## 네이티브 VFX — 필요한 효과를 직접 만들어라
 
@@ -167,12 +171,13 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 ./bin/vf plan job
 ./bin/vf sim job/project.json
-./bin/vf twin job/project.json --out job/preview --keyframes job/preview.jpg
+./bin/vf twin job/project.json --out job/preview --scale 0.333
+./bin/vf twin job/project.json --out job/preview --scale 0.333 --keyframes job/preview.jpg
 ./bin/vf render --project job/project.json --out job/out --workers 2
 ./bin/vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa
 ~~~
 
-`job/out/final.mp4`, 프리뷰 키프레임, QA 출력 결과를 확인하세요. 선택적 외부 서비스 설정은 [`.env.example`](.env.example)를 참고하세요.
+`job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4`, QA 출력 결과를 확인하세요. `twin --keyframes`는 지정한 축척의 시트를 만들며, 별도 호출이 프리뷰 영상을 만듭니다. 선택적 외부 서비스 설정은 [`.env.example`](.env.example)를 참고하세요.
 
 ### 원하는 프레임과 영역 검사하기
 
@@ -237,6 +242,10 @@ node skill/scripts/benchmark.ts blind "$root"/eval-1/{with_skill,without_skill}/
 ~~~
 
 자동 채점은 기술적 요구 사항을 측정합니다. 영상 연출 자체의 품질은 별도의 블라인드 리뷰로 판단하도록 설계했습니다. 이 저장소는 평가 도구를 제공하며, 외부 리더보드 결과나 실측된 모델 품질 향상 수치를 공개한 것은 아닙니다.
+
+채점 결과에는 목표 규격과 그 출처를 기록합니다. 명시한 옵션, 고정된 평가 과제의 목표, 일반 실행의 프로젝트 선언 순서로 적용합니다. 네이티브 프리셋 조건은 코드를 실행하지 않고 `part.cpp`와 등록 기록의 샘플 검증·해시 근거를 확인합니다. 기록된 샘플 검증이 모든 입력의 결정성을 증명하지는 않습니다. 과제별 창작 평가 항목은 실제 검토 근거가 들어오기 전까지 미평가 상태로 남습니다.
+
+블라인드 비교는 각 영상의 전체 길이에 걸쳐 제한된 수의 프레임을 뽑고, 샘플 시간과 빈 판정란이 있는 익명 `review.json`을 만듭니다. 검토자에게는 `review.json`과 두 후보 폴더를 제공하고, 판단을 기록할 때까지 `blind_key.json`을 숨겨두세요. 시트와 함께 전체 영상·음성을 검토하세요.
 
 ## 테스트 및 선택적 연동
 

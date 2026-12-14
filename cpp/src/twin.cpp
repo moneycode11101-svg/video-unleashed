@@ -140,14 +140,14 @@ void publish_cache(const fs::path& temporary, const fs::path& path, const std::v
     atomic_bytes(sidecar(path), sha.data(), sha.size());
 }
 
-json keyframe_sheet(const Args& args, const Project& p, const fs::path& project, const fs::path& dest) {
+json keyframe_sheet(const Args& args, const Project& p, const fs::path& project, double scale, const fs::path& dest) {
     const double start = now_sec();
     const int count = int(p.starts.size());
     const int cols = int(std::ceil(std::sqrt(double(count))));
     const int rows = (count + cols - 1) / cols;
     if (int64_t(cols) * p.w > 65500 || int64_t(rows) * p.h > 65500 ||
         int64_t(cols) * p.w * rows * p.h > 256000000)
-        throw std::runtime_error("Full-resolution sheet too large; split the project");
+        throw std::runtime_error("Keyframe sheet too large; reduce --scale or split the project");
     Image board(cols * p.w, rows * p.h);
     std::vector<int> frames;
     for (const auto& shot : p.data.at("shots")) {
@@ -158,7 +158,7 @@ json keyframe_sheet(const Args& args, const Project& p, const fs::path& project,
         frames.push_back(a + offset.get<int>());
     }
     int index = 0;
-    render_selected(args, project, 1, frames, [&](int f, const uint8_t* pixels, int w, int h) {
+    render_selected(args, project, scale, frames, [&](int f, const uint8_t* pixels, int w, int h) {
         if (f != frames.at(index) || w != p.w || h != p.h) throw std::runtime_error("Keyframe layout mismatch");
         const int left = index % cols * w, top = index / cols * h;
         for (int y = 0; y < h; ++y) {
@@ -301,7 +301,7 @@ int twin(const Args& args) {
     const double scale = args.number("scale", .333);
     if (!(scale > 0 && scale <= 1)) throw std::runtime_error("Expected 0 < --scale <= 1");
     Project p;
-    auto inputs = inspect_project(args, p, project, stills ? 1. : scale);
+    auto inputs = inspect_project(args, p, project, scale);
     const auto out = outputs::directory(args.require("out"));
     const auto report = out / (stills && fs::is_regular_file(out / "final.mp4") ? "keyframes_telemetry.json" : "telemetry.json");
     outputs::protect(report, inputs);
@@ -311,7 +311,7 @@ int twin(const Args& args) {
         const auto dest = fs::absolute(args.require("keyframes"));
         outputs::check_jpeg(dest);
         outputs::protect(dest, inputs);
-        stats.update(keyframe_sheet(args, p, project, dest));
+        stats.update(keyframe_sheet(args, p, project, scale, dest));
     } else {
         stats.update(render_twin(args, p, project, scale, out, inputs));
     }

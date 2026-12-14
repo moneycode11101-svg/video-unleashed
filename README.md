@@ -22,7 +22,7 @@ Research · Direct · Render · Evaluate · Iterate
 
 **English** · [한국어](README.ko.md)
 
-[Quickstart](#quickstart) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
+[Quickstart](#quickstart) · [Blueprint](BLUEPRINT.md) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
 
 </div>
 
@@ -73,7 +73,9 @@ flowchart TD
     C --> D["Plan · sim · twin"]
     D --> E["C++20 / Blend2D render"]
     E --> F["FFmpeg · MP4"]
+    E --> K["Lossless frames · ROI"]
     F --> G["QA · frame sheets · audio review"]
+    K --> G
     G -->|Revise and rerender| C
     H["Contextual Good / Bad examples"] --> C
     I["Native C++20 VFX plugins"] --> E
@@ -87,6 +89,8 @@ The rendering path is browser-free. The control plane stays lightweight.
 | Native core | [C++20 + Blend2D](cpp/) | SIMD/JIT rasterization, rendering, motion analysis, QA, cutouts, sheets and cached previews; FFmpeg hardware or software encoding |
 | Control plane | [Node 24 TypeScript](ts/) | CLI, research, scouting, media staging, narration, planning, simulation and evaluation; no npm packages or TypeScript build step |
 | Optional ML | [Python adapters](py_adapters/) | Optional faster-whisper speech recognition and rembg neural mattes; Python is not required for the native render/QA/analysis path |
+
+The [blueprint](BLUEPRINT.md) defines three connected loops: create, observe/revise, and evaluate. Delivery geometry follows the brief; scaled previews keep iteration inexpensive. `vf sim` scores technical preflight findings and reports shot composition and declared SFX timing as neutral measurements. Shot duration, scene type and silence do not impose an aesthetic score.
 
 ## Native VFX — write the effect, not the workaround
 
@@ -167,12 +171,13 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 ./bin/vf plan job
 ./bin/vf sim job/project.json
-./bin/vf twin job/project.json --out job/preview --keyframes job/preview.jpg
+./bin/vf twin job/project.json --out job/preview --scale 0.333
+./bin/vf twin job/project.json --out job/preview --scale 0.333 --keyframes job/preview.jpg
 ./bin/vf render --project job/project.json --out job/out --workers 2
 ./bin/vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa
 ~~~
 
-Inspect `job/out/final.mp4`, the preview keyframes and the QA output. See [`.env.example`](.env.example) for optional providers.
+Inspect `job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4` and the QA output. `twin --keyframes` produces a sheet at the requested scale; the separate call produces the preview movie. See [`.env.example`](.env.example) for optional providers.
 
 ### Inspect selected frames and regions
 
@@ -237,6 +242,10 @@ node skill/scripts/benchmark.ts blind "$root"/eval-1/{with_skill,without_skill}/
 ~~~
 
 The automatic grader measures technical requirements. Blind review is intended to judge visual direction separately. The repository includes the evaluation machinery, not a published external leaderboard or a measured model-quality uplift.
+
+Grading records the expected geometry and its source: explicit overrides, a fixed eval target, or the declared project for a generic run. Native preset checks validate `part.cpp` and its registration receipt, including recorded probe and hash evidence, without executing the code. Sampled probes do not prove determinism for every input. Task-specific creative criteria remain pending until an actual review supplies evidence.
+
+Blind comparison produces a bounded overview across each video's complete duration and an anonymous `review.json` with sampling metadata and an unfilled verdict. Give reviewers `review.json` and the two candidate folders; keep `blind_key.json` hidden until their judgment is recorded. The contact sheet complements the complete video and audio.
 
 ## Tests & optional integrations
 

@@ -1,4 +1,42 @@
-# Native video core: benchmark and verification
+# Native video core: historical benchmark and verification
+
+This is an archived measurement report from the original native migration.
+Its Python baseline is `9304875`; the figures below are not measurements of
+the current `main`. The current checkout has a native-only render CLI and
+does not contain the former Python renderer or its preset tree. Its acceptance
+test no longer exposes the obsolete `--benchmark` comparison mode.
+
+For current functional results, see
+[blueprint verification](tests/BLUEPRINT_VERIFICATION.md). The earlier
+[native verification](tests/VERIFICATION.md) records the portability and
+frame-inspection checks.
+For the separately measured blueprint iteration changes, see
+[native iteration benchmark](tests/ITERATION_BENCHMARK.md).
+To run the current native and TypeScript acceptance suites:
+
+```sh
+cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build cpp/build -j4
+ctest --test-dir cpp/build --output-on-failure
+npm test
+```
+
+To compare two native revisions, build each in its own worktree and run the
+dependency-free paired harness. Keep both binaries with their generated SDK
+headers. Choose a new output directory and avoid other timed workloads.
+
+```sh
+node cpp/tests/benchmark_iteration.ts \
+  --before ../before/cpp/build/vf-core --after cpp/build/vf-core \
+  --runs 6 --out native-iteration
+```
+
+It checks exact selected-frame PNG/pixel equality across explicit, procedural,
+video, grain and hold backgrounds; counts unused decoder invocations separately
+from timing; and records warmups, alternating paired runs, engine hashes and raw
+measurements for two small synthetic iteration workloads. Report those results
+with their fixture scope; they do not measure creative quality or general 8K
+throughput.
 
 Measured 2026-12-15 (KST) on one Apple M1 Pro, 8 logical CPUs, 16 GiB, macOS 26.7.1 arm64. Baseline: `9304875`. Apple clang 21.0.0, CMake 4.4.4, FFmpeg 9.1. The existing CLI used Python 3.13.16, skia-python 144.1, NumPy 2.5.5, Pillow 13.0 and psutil 7.2.2. Native rendering, QA and analysis run without Python.
 
@@ -24,7 +62,7 @@ Medians of six measured invocations per engine and command, after one excluded w
 - Both QA and analysis CLIs read **the same encoded C++ reference MP4**. QA passed for both; maximum shimmer was 0.116% (Python) and 0.137% (C++). The scores are not interchangeable. Cutsheet sampled every 0.5 s; stutter returned three one-second bins; motion fitted luma over frames [0, 90). This short synthetic workload includes startup overhead and is not a long-video throughput forecast.
 - SHA-256: project `4813325eb677fd3d320f9b4a14219ad5aa78d6ead54b6294a7e5fbfdcdb7489e`; reference and C++ output `6e1c7a6dc4b6105271c72b2a9c0157903655ed76ddf38258349504c2d6cb2b21`; Python output `4ffaecbe74936fa4933f4ec06975e478b4e3953019471d0b269e95abb1ede8ab`.
 
-## Release build and acceptance
+## Historical release build and acceptance
 
 An empty out-of-tree configure (including four downloads pinned by SHA-256) took 10.74 s. Release compilation and linking with four build jobs took 43.64 s. No compiler errors or warnings in either log. The requested in-tree commands below also passed. The native executable uses system C++ and system runtime libraries on this Mac. FFmpeg and ffprobe must be on PATH; loading native presets additionally needs clang++ and the generated SDK next to the executable. Do not move the executable out of its build tree without those headers.
 
@@ -35,7 +73,7 @@ ctest --test-dir cpp/build --output-on-failure
 cpp/build/tests/vf-integration --keep
 ```
 
-Both CTest targets passed. The retained smoke test prints its fixture directory. The CLI paths were exercised as follows:
+Both CTest targets present at the time passed. The retained smoke test prints its fixture directory. The historical CLI paths were exercised as follows:
 
 | Path | Observed result |
 | --- | --- |
@@ -64,15 +102,14 @@ Times in seconds from `register-preset` on an initially empty private library ca
 
 The 0.3 s goal held for compilation and hot re-registration. **Cold end-to-end registration is not guaranteed below 0.3 s.** In a separate process-level measurement, first library load took 0.368 s and later loads took under 0.001 s. A second run with a different empty library cache on the same machine registered the same six parts in 0.264–0.291 s each. Never infer trust from the registry alone: use a reviewed SHA-256 from an independent source. Native parts are executable code, not a sandbox. Determinism probes sample three frames, not every possible input.
 
-## Reproduce the comparison
+## Historical comparison provenance
 
-From the repository root, point `VF_PYTHON` at a Python environment with the legacy dependencies. Only the comparison driver launches the legacy CLI. The fixture generates all media locally, verifies source pins and reports `trials.json` under the retained directory.
-
-```sh
-export VF_PYTHON="$(command -v python3)"
-cpp/build/tests/vf-integration --benchmark 1
-cpp/build/tests/vf-integration --benchmark 6 --keep
-```
+The raw measurements below are retained as the original report. Repeating that
+comparison requires the matching archived legacy and native worktrees, their
+toolchains, and the described fixtures. Running today's `bin/vf` twice would
+run the same native engine and cannot reproduce a Python-versus-native test.
+Use a new, explicitly paired benchmark when comparing current native revisions;
+keep its environment and raw trials separate from this historical table.
 
 <details>
 <summary>All 60 measurements (wall seconds / sampled peak MiB)</summary>

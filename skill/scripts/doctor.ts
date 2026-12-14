@@ -29,7 +29,7 @@ export async function diagnose() {
     ffprobe: which('ffprobe') ? 'ok' : 'missing'
   }
   const optional: Record<string, string> = { codex: appBinary() ? 'installed' : 'missing' }
-  for (const tool of ['yt-dlp', 'whisper', 'whisper-cli', 'rembg', 'edge-tts', 'espeak-ng', 'say']) {
+  for (const tool of ['clang++', 'yt-dlp', 'whisper', 'whisper-cli', 'rembg', 'edge-tts', 'espeak-ng', 'say']) {
     optional[tool] = which(tool) ? 'installed' : 'missing'
   }
   for (const name of ['whisper', 'faster-whisper', 'rembg']) {
@@ -39,8 +39,12 @@ export async function diagnose() {
   const names = new Set([...mediaKeys, 'VU_CORE_BIN', 'VU_MODEL', 'VU_IMAGE_GEN_CMD', 'VU_FONTS_DIR',
     'VU_ASSETS_DIR', 'VU_LIBRARY_DIR', 'VU_PYTHON', ...Object.keys(process.env).filter(k => /^VU_[A-Z0-9_]+$/.test(k))])
   for (const name of names) optional[name] = process.env[name] ? 'set' : 'unset'
+  const capabilities = { custom_preset_compilation: {
+    available: required['vf-core'] === 'ok' && optional['clang++'] === 'installed',
+    checked: 'tool_presence', required_tools: ['vf-core', 'clang++']
+  } }
   return { node: process.versions.node, ok: Object.values(required).every(x => x === 'ok'), required,
-    optional, elapsed_ms: Math.round(performance.now() - started) }
+    optional, capabilities, elapsed_ms: Math.round(performance.now() - started) }
 }
 
 if (import.meta.main) await cli(async () => {

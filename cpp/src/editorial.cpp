@@ -34,13 +34,12 @@ void segment(BLContext& ctx, const BLImage& image, BLRect rect, XY focus, double
 }
 
 void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& shot) {
-    auto mode = shot.value("bg_mode", "editorial");
     if (shot.contains("bg") && shot.at("bg").is_string()) {
         ctx.save();
         ctx.set_comp_op(BL_COMP_OP_SRC_COPY);
         check(ctx.fill_all(color(shot.at("bg"))), "Initialize background");
         ctx.restore();
-    } else if (mode == "editorial" || mode == "paper") {
+    } else if (uses_backdrop(shot)) {
         double angle = 2 * std::numbers::pi * frame.tick / (24 * p.fps);
         double dx = .008 * p.w * std::cos(angle);
         double dy = .009 * p.h * std::sin(angle);
@@ -275,32 +274,51 @@ void blur_image(BLImage& target, double sigma) {
     detail::box_blur_rgba(static_cast<uint8_t*>(data.pixel_data), data.size.w, data.size.h, data.stride, sigma);
 }
 
+bool uses_backdrop(const json& shot) {
+    if (shot.contains("bg") && shot.at("bg").is_string()) return false;
+    const auto mode = shot.value("bg_mode", "editorial");
+    return mode == "editorial" || mode == "paper";
+}
+
+double grain_alpha(const json& shot) {
+    const auto& kind = shot.at("type");
+    const bool enabled = (kind == "video" || kind == "full" || kind == "image") && shot.contains("src");
+    return shot.value("grain_alpha", enabled ? .06 : 0.);
+}
+
 void prepare_background(Project& p) {
-    check(p.background.create(p.w, p.h, BL_FORMAT_PRGB32), "Allocate matte");
-    BLImageData data{};
-    check(p.background.make_mutable(&data), "Access matte");
-    uint32_t seed = 2026;
-    auto random = [&] {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        return double(seed & 65535) / 65535 - .5;
-    };
-    int nx = p.w / 12 + 2, ny = p.h / 12 + 2;
-    std::vector<double> notes(nx * ny);
-    for (auto& v : notes)
-        v = (random() + random() + random()) * 8.;
-    for (int y = 0; y < p.h; ++y) {
-        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(data.pixel_data) + data.stride * y);
-        double dy = y * 2.0 / (p.h - 1) - 1.;
-        for (int x = 0; x < p.w; ++x) {
-            int i = (y / 12) * nx + x / 12;
-            double fx = (x % 12) / 12., fy = (y % 12) / 12.;
-            double grain = std::lerp(std::lerp(notes[i], notes[i + 1], fx),
-                                     std::lerp(notes[i + nx], notes[i + nx + 1], fx), fy);
-            double dx = x * 2.0 / (p.w - 1) - 1.;
-            int level = int(std::lround(24 + grain + 7.6 * random() - 6.5 * (dx * dx + dy * dy)));
-            row[x] = 0xff000002u + 0x010101u * std::clamp(level, 8, 52);
+    const auto& shots = p.data.at("shots");
+    const bool procedural = p.bg_video.empty() && std::any_of(shots.begin(), shots.end(), [&](const json& shot) {
+        return uses_backdrop(shots.at(shot.at("_anchor").get<size_t>()));
+    });
+    p.background.reset();
+    if (procedural) {
+        check(p.background.create(p.w, p.h, BL_FORMAT_PRGB32), "Allocate matte");
+        BLImageData data{};
+        check(p.background.make_mutable(&data), "Access matte");
+        uint32_t seed = 2026;
+        auto random = [&] {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            return double(seed & 65535) / 65535 - .5;
+        };
+        int nx = p.w / 12 + 2, ny = p.h / 12 + 2;
+        std::vector<double> notes(nx * ny);
+        for (auto& v : notes)
+            v = (random() + random() + random()) * 8.;
+        for (int y = 0; y < p.h; ++y) {
+            auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(data.pixel_data) + data.stride * y);
+            double dy = y * 2.0 / (p.h - 1) - 1.;
+            for (int x = 0; x < p.w; ++x) {
+                int i = (y / 12) * nx + x / 12;
+                double fx = (x % 12) / 12., fy = (y % 12) / 12.;
+                double grain = std::lerp(std::lerp(notes[i], notes[i + 1], fx),
+                                         std::lerp(notes[i + nx], notes[i + nx + 1], fx), fy);
+                double dx = x * 2.0 / (p.w - 1) - 1.;
+                int level = int(std::lround(24 + grain + 7.6 * random() - 6.5 * (dx * dx + dy * dy)));
+                row[x] = 0xff000002u + 0x010101u * std::clamp(level, 8, 52);
+            }
         }
     }
     double x = p.w / 2., y = p.h / 2.;
@@ -320,9 +338,7 @@ void compose(const Project& p, const Frame& frame, BLImage& target) {
     ctx.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
     backdrop(ctx, p, frame, shot);
     draw_media(ctx, target, p, frame, i, n);
-    const auto& kind = shot.at("type");
-    bool grain_default = (kind == "video" || kind == "full" || kind == "image") && shot.contains("src");
-    auto grain = shot.value("grain_alpha", grain_default ? .06 : 0.);
+    const auto grain = grain_alpha(shot);
     if (frame.grain && grain > 0) {
         ctx.save();
         ctx.set_global_alpha(fraction(grain));
