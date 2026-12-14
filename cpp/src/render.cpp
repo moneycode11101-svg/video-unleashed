@@ -181,7 +181,7 @@ Strings sources(const json& shot) {
 
 struct Track {
     fs::path source;
-    double at, offset, duration, gain;
+    double at, offset, duration, gain, outro_fade, duck_db;
     bool loop, music;
 };
 
@@ -210,7 +210,9 @@ std::vector<Track> tracks(const Project& p) {
         }
         if (!(gain >= 0 && gain <= 64 && length > 0))
             throw std::invalid_argument("Invalid audio track duration or volume");
-        result.push_back({source, at, trim, length, gain, spec.value("loop", music), music});
+        double outro_fade = std::max(0., spec.value("outro_fade_sec", .5));
+        double duck_db = spec.value("duck_db", 0.);
+        result.push_back({source, at, trim, length, gain, outro_fade, duck_db, spec.value("loop", music), music});
     };
     if (p.data.contains("voice_wav") && !p.data.at("voice_wav").is_null())
         add(p.data.at("voice_wav"), false, 1.);
@@ -259,8 +261,13 @@ void mix(const Project& p, const fs::path& movie, const fs::path& dest) {
                     graph += ",volume=" + decimal(scene::fraction(low / std::max(1e-9, track.gain))) +
                              ":enable='between(t," + decimal(a) + "," + decimal(b) + ")'";
                 }
-                double fade = std::min(.5, track.duration);
-                graph += ",afade=t=out:st=" + decimal(track.duration - fade) + ":d=" + decimal(fade);
+                double fade = std::min(track.outro_fade, track.duration);
+                if (fade > .01)
+                    graph += ",afade=t=out:st=" + decimal(track.duration - fade) + ":d=" + decimal(fade);
+            }
+            if (track.music && track.duck_db < -0.1 && p.data.contains("voice_wav") && !p.data.at("voice_wav").is_null()) {
+                double ratio = std::pow(10., track.duck_db / 20);
+                graph += ",volume=" + decimal(ratio);
             }
             graph += ",adelay=" + std::to_string(std::llround(track.at * 48000)) + "S:all=1[a" + id + "];";
             combined += "[a" + id + "]";
@@ -398,13 +405,31 @@ std::vector<fs::path> prepare(const Args& args, Project& p, const fs::path& path
         }
     }
     auto editorial = p.data.value("editorial", json::object());
-    auto optional_plate = [&](const std::string& key, const std::string& fallback) {
-        auto src = editorial.value(key, "assets/" + fallback);
-        if (!editorial.contains(key) && !fs::is_regular_file(p.root / src))
-            return fs::path{};
-        auto media = file(p.root, src);
-        refs.push_back(media);
-        return media;
+    auto optional_plate = [&](const std::string& key, const std::string& fallback) -> fs::path {
+        if (editorial.contains(key)) {
+            auto media = file(p.root, editorial.at(key).get<std::string>());
+            refs.push_back(media);
+            return media;
+        }
+        auto local = p.root / "assets" / fallback;
+        if (fs::is_regular_file(local)) {
+            auto media = file(p.root, "assets/" + fallback);
+            refs.push_back(media);
+            return media;
+        }
+        if (const char* env_assets = std::getenv("VU_ASSETS_DIR"); env_assets && *env_assets) {
+            fs::path base = fs::absolute(env_assets);
+            check_path(base);
+            for (const auto& sub : {fs::path(fallback), fs::path("core") / fallback, fs::path("overlay") / fallback}) {
+                auto cand = base / sub;
+                if (fs::is_regular_file(cand)) {
+                    check_path(cand);
+                    refs.push_back(cand);
+                    return cand;
+                }
+            }
+        }
+        return fs::path{};
     };
     p.bg_video = optional_plate("bg_video", "bg-black.mp4");
     p.grain_video = optional_plate("grain", "paint-grain.mp4");

@@ -55,10 +55,35 @@ void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& 
     }
 }
 
-void grade(BLContext& ctx, const json& shot, const BLRect& full) {
+void grade_pixels(BLImage& target) {
+    BLImageData data{};
+    if (target.make_mutable(&data) != BL_SUCCESS)
+        return;
+    constexpr double sat = .88, c = 1.04, b = .5 * (1. - c) * 255.;
+    constexpr double m00 = (.2126 * (1. - sat) + sat) * c, m01 = .7152 * (1. - sat) * c, m02 = .0722 * (1. - sat) * c;
+    constexpr double m10 = .2126 * (1. - sat) * c, m11 = (.7152 * (1. - sat) + sat) * c, m12 = .0722 * (1. - sat) * c;
+    constexpr double m20 = .2126 * (1. - sat) * c, m21 = .7152 * (1. - sat) * c, m22 = (.0722 * (1. - sat) + sat) * c;
+    for (int y = 0; y < data.size.h; ++y) {
+        auto* row = static_cast<uint8_t*>(data.pixel_data) + y * data.stride;
+        for (int x = 0; x < data.size.w; ++x) {
+            uint8_t* px = row + x * 4;
+            double bv = px[0], gv = px[1], rv = px[2];
+            int nr = std::clamp(int(std::lround(m00 * rv + m01 * gv + m02 * bv + b)), 0, 255);
+            int ng = std::clamp(int(std::lround(m10 * rv + m11 * gv + m12 * bv + b)), 0, 255);
+            int nb = std::clamp(int(std::lround(m20 * rv + m21 * gv + m22 * bv + b)), 0, 255);
+            px[0] = uint8_t(nb);
+            px[1] = uint8_t(ng);
+            px[2] = uint8_t(nr);
+        }
+    }
+}
+
+void grade(BLContext& ctx, BLImage& target, const json& shot, const BLRect& full) {
     auto style = shot.value("grade", shot.at("type") == "video" ? "editorial_broll" : "none");
     if (style != "editorial_broll")
         return;
+    check(ctx.flush(BL_CONTEXT_FLUSH_SYNC), "Flush before grade");
+    grade_pixels(target);
     ctx.save();
     ctx.set_comp_op(BL_COMP_OP_SOFT_LIGHT);
     ctx.fill_rect(full, BLRgba32(0x61c8913f));
@@ -67,7 +92,7 @@ void grade(BLContext& ctx, const json& shot, const BLRect& full) {
     ctx.restore();
 }
 
-void draw_media(BLContext& ctx, const Project& p, const Frame& frame, int i, int n) {
+void draw_media(BLContext& ctx, BLImage& target, const Project& p, const Frame& frame, int i, int n) {
     const auto& shot = *frame.shot;
     const auto& kind = shot.at("type");
     double w = p.w, h = p.h;
@@ -174,7 +199,7 @@ void draw_media(BLContext& ctx, const Project& p, const Frame& frame, int i, int
         } else {
             segment(ctx, image, full, focus, zoom, contain);
         }
-        grade(ctx, shot, full);
+        grade(ctx, target, shot, full);
     }
 }
 
@@ -256,8 +281,10 @@ void compose(const Project& p, const Frame& frame, BLImage& target) {
     check(ctx.begin(target), "Begin frame");
     ctx.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
     backdrop(ctx, p, frame, shot);
-    draw_media(ctx, p, frame, i, n);
-    auto grain = shot.value("grain_alpha", shot.contains("src") ? .06 : 0.);
+    draw_media(ctx, target, p, frame, i, n);
+    const auto& kind = shot.at("type");
+    bool grain_default = (kind == "video" || kind == "full" || kind == "image") && shot.contains("src");
+    auto grain = shot.value("grain_alpha", grain_default ? .06 : 0.);
     if (frame.grain && grain > 0) {
         ctx.save();
         ctx.set_global_alpha(fraction(grain));
