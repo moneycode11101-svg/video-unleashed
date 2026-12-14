@@ -232,8 +232,9 @@ TextLayer layer(const Project& p, const BLFontFace& face, const std::string& tex
             ink.y1 = std::max(ink.y1, bounds.y1);
         }
     }
+    double u = p.h / 1080.0;
     double leading = std::max(1.26 * size, ink.y1 - ink.y0 + stroke);
-    int pad = int(std::ceil(stroke + 0.32 * size));
+    int pad = int(std::ceil(stroke + std::max(18.0 * u, 0.32 * size)));
     int w = int(std::ceil(width)) + 2 * pad;
     double ink_h = std::max(size * .92, ink.y1 - ink.y0);
     int h = int(std::ceil((rows.size() - 1) * leading + ink_h)) + 2 * pad;
@@ -249,16 +250,32 @@ TextLayer layer(const Project& p, const BLFontFace& face, const std::string& tex
     ctx.set_stroke_join(BL_STROKE_JOIN_ROUND);
     ctx.set_stroke_caps(BL_STROKE_CAP_ROUND);
     double top = pad + .5 * (ink_h - ink.y1 - ink.y0);
+    if (stroke > 0) {
+        BLImage shadow(w, h, BL_FORMAT_PRGB32);
+        BLContext sctx;
+        check(sctx.begin(shadow), "Create text shadow");
+        sctx.clear_all();
+        sctx.set_stroke_width(stroke);
+        sctx.set_stroke_join(BL_STROKE_JOIN_ROUND);
+        sctx.set_stroke_caps(BL_STROKE_CAP_ROUND);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i].text;
+            double left = (w - advance(font, row)) * .5;
+            double baseline = top + leading * i;
+            check(sctx.stroke_utf8_text(BLPoint(left, baseline + 3.0 * u), font, row.data(), row.size(),
+                                        BLRgba32(0xa8000000)), "Text shadow");
+        }
+        check(sctx.end(), "Finish text shadow");
+        blur_image(shadow, 6.0 * u);
+        check(ctx.blit_image(BLPointI(0, 0), shadow), "Composite text shadow");
+    }
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i].text;
         double left = (w - advance(font, row)) * .5;
         double baseline = top + leading * i;
-        if (stroke > 0) {
-            check(ctx.stroke_utf8_text(BLPoint(left, baseline + size * .075), font, row.data(), row.size(),
-                                       BLRgba32(0x70000000)), "Text shadow");
+        if (stroke > 0)
             check(ctx.stroke_utf8_text(BLPoint(left, baseline), font, row.data(), row.size(),
                                        BLRgba32(0xff000000)), "Text outline");
-        }
         fill_words(ctx, font, row, left, baseline, tint, marks);
     }
     check(ctx.end(), "Finish text layer");

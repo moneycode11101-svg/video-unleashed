@@ -4,6 +4,7 @@
 #include <charconv>
 #include <mutex>
 #include <sstream>
+#include <tuple>
 
 namespace vf::art {
 inline const json& data(const void* ptr) { return *static_cast<const json*>(ptr); }
@@ -219,6 +220,8 @@ inline fs::path resource(const VfFrameCtx* fc, const char* name) {
     if (const char* base = std::getenv("VU_ASSETS_DIR"); base && *base) {
         if (fs::exists(fs::path(base) / src)) return asset_path(base, src);
         if (fs::exists(fs::path(base) / src.filename())) return asset_path(base, src.filename());
+        for (const auto& sub : {fs::path("core") / src.filename(), fs::path("overlay") / src.filename()})
+            if (fs::exists(fs::path(base) / sub)) return asset_path(base, sub);
     }
     return {};
 }
@@ -255,6 +258,38 @@ inline const BLImage* image(const VfFrameCtx* fc, const char* name, bool crop) {
     }
     if (pictures.size() >= 8) pictures.clear();
     return &pictures.emplace(key, std::move(img)).first->second;
+}
+
+inline const BLImage* image_tinted(const VfFrameCtx* fc, const char* name, uint32_t rgba, bool crop) {
+    const auto path = resource(fc, name);
+    if (path.empty()) return nullptr;
+    thread_local std::map<std::tuple<fs::path, uint32_t, bool>, BLImage> tinted_cache;
+    auto key = std::make_tuple(path, rgba, crop);
+    if (auto it = tinted_cache.find(key); it != tinted_cache.end()) return &it->second;
+    const BLImage* src = image(fc, name, crop);
+    if (!src) return nullptr;
+    BLImageData sd{};
+    if (src->get_data(&sd) != BL_SUCCESS) throw std::runtime_error("Cannot read preset image");
+    BLImage out(src->width(), src->height(), BL_FORMAT_PRGB32);
+    BLImageData dd{};
+    if (out.make_mutable(&dd) != BL_SUCCESS) throw std::runtime_error("Cannot allocate tinted image");
+    const unsigned ta = (rgba >> 24) & 255u;
+    const unsigned tr = (rgba >> 16) & 255u;
+    const unsigned tg = (rgba >> 8) & 255u;
+    const unsigned tb = rgba & 255u;
+    for (int y = 0; y < sd.size.h; ++y) {
+        const auto* sr = static_cast<const uint8_t*>(sd.pixel_data) + y * sd.stride;
+        auto* dr = static_cast<uint8_t*>(dd.pixel_data) + y * dd.stride;
+        for (int x = 0; x < sd.size.w; ++x) {
+            const unsigned a = (sr[x * 4 + 3] * ta + 127u) / 255u;
+            dr[x * 4 + 0] = uint8_t((a * tb + 127u) / 255u);
+            dr[x * 4 + 1] = uint8_t((a * tg + 127u) / 255u);
+            dr[x * 4 + 2] = uint8_t((a * tr + 127u) / 255u);
+            dr[x * 4 + 3] = uint8_t(a);
+        }
+    }
+    if (tinted_cache.size() >= 32) tinted_cache.clear();
+    return &tinted_cache.emplace(std::move(key), std::move(out)).first->second;
 }
 
 inline const BLImage* film(const VfFrameCtx* fc, const char* name, double progress, uint32_t color) {

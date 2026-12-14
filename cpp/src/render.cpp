@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iomanip>
 #include <mutex>
+#include <numbers>
 #include <set>
 #include <sstream>
 #include <sys/resource.h>
@@ -181,7 +182,7 @@ Strings sources(const json& shot) {
 
 struct Track {
     fs::path source;
-    double at, offset, duration, gain, outro_fade, duck_db;
+    double at, offset, duration, gain, outro_fade, duck_down, duck_up, loop_crossfade;
     bool loop, music;
 };
 
@@ -211,8 +212,13 @@ std::vector<Track> tracks(const Project& p) {
         if (!(gain >= 0 && gain <= 64 && length > 0))
             throw std::invalid_argument("Invalid audio track duration or volume");
         double outro_fade = std::max(0., spec.value("outro_fade_sec", .5));
-        double duck_db = spec.value("duck_db", 0.);
-        result.push_back({source, at, trim, length, gain, outro_fade, duck_db, spec.value("loop", music), music});
+        double duck_down = std::max(0., spec.value("duck_fade_down_sec", .02));
+        double duck_up = std::max(0., spec.value("duck_fade_up_sec", .08));
+        double loop_cf = spec.value("loop_crossfade", 30.);
+        if (!std::isfinite(loop_cf) || loop_cf < 0)
+            throw std::invalid_argument("Negative loop crossfade");
+        result.push_back({source, at, trim, length, gain, outro_fade, duck_down, duck_up, loop_cf,
+                          spec.value("loop", music), music});
     };
     if (p.data.contains("voice_wav") && !p.data.at("voice_wav").is_null())
         add(p.data.at("voice_wav"), false, 1.);
@@ -235,9 +241,106 @@ std::vector<Track> tracks(const Project& p) {
     return result;
 }
 
+void write_music_pcm(const Project& p, const Track& track, const fs::path& output) {
+    constexpr int rate = 48000;
+    size_t length = size_t(std::llround(rate * track.duration));
+    if (!length)
+        throw std::invalid_argument("Empty background music");
+    Strings cmd{"ffmpeg", "-nostdin", "-v", "error", "-ss", decimal(track.offset),
+                "-protocol_whitelist", "file,pipe", "-i", track.source.string(),
+                "-vn", "-t", decimal(track.duration), "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"};
+    Pipe pipe(cmd, "r");
+    std::vector<float> samples;
+    std::array<float, 16384> chunk{};
+    while (size_t got = pipe.read(chunk.data(), sizeof(chunk))) {
+        size_t floats = got / sizeof(float);
+        samples.insert(samples.end(), chunk.begin(), chunk.begin() + std::ptrdiff_t(floats));
+    }
+    if (pipe.close())
+        throw std::runtime_error("Failed to decode background music");
+    size_t frames = samples.size() / 2;
+    if (!frames)
+        throw std::invalid_argument("Empty background music");
+    std::vector<float> music(length * 2, 0.f);
+    size_t written = std::min(length, frames);
+    std::memcpy(music.data(), samples.data(), written * 2 * sizeof(float));
+    size_t overlap = std::min(size_t(std::llround(rate * track.loop_crossfade / 30.0)), frames / 2);
+    if (track.loop && written < length) {
+        std::vector<float> fade_in(overlap), fade_out(overlap);
+        for (size_t i = 0; i < overlap; ++i) {
+            double theta = overlap > 1 ? (.5 * std::numbers::pi * i / (overlap - 1)) : 0.;
+            fade_in[i] = float(std::sin(theta));
+            fade_out[i] = float(std::cos(theta));
+        }
+        while (written < length) {
+            size_t left = written - overlap;
+            for (size_t i = 0; i < overlap; ++i) {
+                music[(left + i) * 2 + 0] = music[(left + i) * 2 + 0] * fade_out[i] + samples[i * 2 + 0] * fade_in[i];
+                music[(left + i) * 2 + 1] = music[(left + i) * 2 + 1] * fade_out[i] + samples[i * 2 + 1] * fade_in[i];
+            }
+            size_t step = std::min(length - written, frames - overlap);
+            if (!step)
+                break;
+            std::memcpy(music.data() + written * 2, samples.data() + overlap * 2, step * 2 * sizeof(float));
+            written += step;
+        }
+    }
+    float gain = float(track.gain);
+    std::vector<float> env(length, gain);
+    float default_low = std::min(gain, .001f);
+    size_t down_n = size_t(std::llround(rate * track.duck_down));
+    size_t up_n = size_t(std::llround(rate * track.duck_up));
+    for (const auto& shot : p.data.at("shots")) {
+        auto tag = shot.value("tag", shot.value("beat", ""));
+        if (!shot.value("duck", false) && !shot.contains("duck_db") && tag != "pause" && tag != "twist")
+            continue;
+        float low = shot.contains("duck_db")
+            ? std::min(gain, float(std::pow(10., shot.at("duck_db").get<double>() / 20.)))
+            : default_low;
+        long long l_raw = std::llround((shot.at("start").get<double>() - track.at) * rate);
+        long long r_raw = std::llround((shot.at("end").get<double>() - track.at) * rate);
+        size_t left = size_t(std::clamp<long long>(l_raw, 0, static_cast<long long>(length)));
+        size_t right = size_t(std::clamp<long long>(r_raw, 0, static_cast<long long>(length)));
+        if (left >= right)
+            continue;
+        for (size_t i = left; i < right; ++i)
+            env[i] = std::min(env[i], low);
+        auto ramp = [&](size_t x, size_t y, float v0, float v1) {
+            if (y <= x)
+                return;
+            size_t span = y - x;
+            for (size_t i = 0; i < span; ++i) {
+                double t = span > 1 ? (std::numbers::pi * i / (span - 1)) : std::numbers::pi;
+                float curve = v0 + (v1 - v0) * float(.5 - .5 * std::cos(t));
+                env[x + i] = std::min(env[x + i], curve);
+            }
+        };
+        ramp(left > down_n ? left - down_n : 0, left, gain, low);
+        ramp(right, std::min(length, right + up_n), low, gain);
+    }
+    size_t outro = std::min(written, size_t(std::llround(track.outro_fade * rate)));
+    if (outro > 0) {
+        size_t base = written - outro;
+        for (size_t i = 0; i < outro; ++i) {
+            double t = outro > 1 ? (.5 * std::numbers::pi * i / (outro - 1)) : .5 * std::numbers::pi;
+            float f = (i + 1 == outro) ? 0.f : float(std::cos(t));
+            env[base + i] *= f;
+        }
+    }
+    for (size_t i = 0; i < length; ++i) {
+        music[i * 2 + 0] *= env[i];
+        music[i * 2 + 1] *= env[i];
+    }
+    std::ofstream out(output, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(music.data()), std::streamsize(music.size() * sizeof(float)));
+    if (!out)
+        throw std::runtime_error("Failed to write processed music");
+}
+
 void mix(const Project& p, const fs::path& movie, const fs::path& dest) {
     double duration = p.total / p.fps;
     auto inputs = tracks(p);
+    outputs::Scratch audio_tmp(dest.parent_path());
     Strings cmd{"ffmpeg", "-y", "-nostdin", "-v", "error", "-i", fs::absolute(movie).string()};
     if (inputs.empty()) {
         append(cmd, {"-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"});
@@ -246,29 +349,19 @@ void mix(const Project& p, const fs::path& movie, const fs::path& dest) {
         int i = 0;
         for (const auto& track : inputs) {
             std::string id = std::to_string(++i);
-            if (track.loop)
-                append(cmd, {"-stream_loop", "-1"});
-            append(cmd, {"-ss", decimal(track.offset), "-t", decimal(track.duration), "-protocol_whitelist", "file,pipe",
-                         "-i", track.source.string()});
-            graph += "[" + id + ":a:0]aresample=48000,asetpts=N/SR/TB,aformat=channel_layouts=stereo,volume=" + decimal(track.gain);
+            double vol = track.gain;
             if (track.music) {
-                for (const auto& shot : p.data.at("shots")) {
-                    auto tag = shot.value("tag", shot.value("beat", ""));
-                    if (!shot.value("duck", false) && !shot.contains("duck_db") && tag != "pause" && tag != "twist")
-                        continue;
-                    double low = shot.contains("duck_db") ? std::pow(10., shot.at("duck_db").get<double>() / 20) : .001;
-                    double a = shot.at("start").get<double>() - track.at, b = shot.at("end").get<double>() - track.at;
-                    graph += ",volume=" + decimal(scene::fraction(low / std::max(1e-9, track.gain))) +
-                             ":enable='between(t," + decimal(a) + "," + decimal(b) + ")'";
-                }
-                double fade = std::min(track.outro_fade, track.duration);
-                if (fade > .01)
-                    graph += ",afade=t=out:st=" + decimal(track.duration - fade) + ":d=" + decimal(fade);
+                auto pcm = audio_tmp.path() / ("music-" + id + ".f32");
+                write_music_pcm(p, track, pcm);
+                append(cmd, {"-f", "f32le", "-ar", "48000", "-ac", "2", "-i", pcm.string()});
+                vol = 1.0;
+            } else {
+                if (track.loop)
+                    append(cmd, {"-stream_loop", "-1"});
+                append(cmd, {"-ss", decimal(track.offset), "-t", decimal(track.duration), "-protocol_whitelist", "file,pipe",
+                             "-i", track.source.string()});
             }
-            if (track.music && track.duck_db < -0.1 && p.data.contains("voice_wav") && !p.data.at("voice_wav").is_null()) {
-                double ratio = std::pow(10., track.duck_db / 20);
-                graph += ",volume=" + decimal(ratio);
-            }
+            graph += "[" + id + ":a:0]aresample=48000,asetpts=N/SR/TB,aformat=channel_layouts=stereo,volume=" + decimal(vol);
             graph += ",adelay=" + std::to_string(std::llround(track.at * 48000)) + "S:all=1[a" + id + "];";
             combined += "[a" + id + "]";
         }
@@ -450,7 +543,7 @@ class Clip {
     BLImage current;
     std::unique_ptr<Pipe> pipe;
 public:
-    Clip(const fs::path& path, int width, int height, int total, double fps, double trim, bool loop) {
+    Clip(const fs::path& path, int width, int height, int total, double fps, double trim, bool loop, bool blend = false) {
         bool single = still(path);
         if (single && current.read_from_file(path.c_str()) == BL_SUCCESS)
             return;
@@ -464,8 +557,11 @@ public:
             append(cmd, {"-stream_loop", "-1"});
         append(cmd, {"-ss", decimal(trim), "-protocol_whitelist", "file,pipe", "-i", path.string(), "-map", "0:v:0", "-an"});
         std::string filter;
-        if (!single)
-            filter = "fps=" + decimal(fps) + ",tpad=stop_mode=clone:stop_duration=" + decimal(total / fps) + ",";
+        if (!single) {
+            if (blend && outputs::lower_ext(path) != ".gif" && (loop || total > 2))
+                filter += "framerate=fps=" + decimal(fps) + ":interp_start=0:interp_end=255:scene=8.2,";
+            filter += "fps=" + decimal(fps) + ",tpad=stop_mode=clone:stop_duration=" + decimal(total / fps) + ",";
+        }
         filter += "scale=" + std::to_string(w) + ":" + std::to_string(h) + ",format=bgra";
         append(cmd, {"-vf", filter, "-frames:v", std::to_string(count), "-fps_mode", "passthrough", "-threads", "1",
                      "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"});
@@ -527,9 +623,9 @@ class Producer {
 public:
     Producer(const Args& args, const Project& p) : args(args), p(p) {
         if (!p.bg_video.empty())
-            ground = std::make_unique<Clip>(p.bg_video, p.w, p.h, p.total, p.fps, 0., true);
+            ground = std::make_unique<Clip>(p.bg_video, p.w, p.h, p.total, p.fps, 0., true, true);
         if (!p.grain_video.empty())
-            grain = std::make_unique<Clip>(p.grain_video, p.w / 2, p.h / 2, p.total, p.fps, 0., true);
+            grain = std::make_unique<Clip>(p.grain_video, p.w / 2, p.h / 2, p.total, p.fps, 0., true, true);
     }
 
     Frame next(int frame) {
@@ -543,11 +639,13 @@ public:
         if (anchor != last_anchor) {
             media.clear();
             auto& type = shot.at("type");
+            auto mode = shot.value("bg_mode", "editorial");
+            bool blend = mode == "editorial" || mode == "paper";
             for (const auto& src : sources(shot)) {
                 auto path = file(p.root, src);
                 bool loop = shot.value("loop", type == "character" || type == "meme" || type == "box" ||
                                          outputs::lower_ext(path) == ".gif");
-                media.push_back(std::make_unique<Clip>(path, p.w, p.h, stop - start, p.fps, shot.value("src_in", 0.), loop));
+                media.push_back(std::make_unique<Clip>(path, p.w, p.h, stop - start, p.fps, shot.value("src_in", 0.), loop, blend));
             }
             titles = scene::titles_for(p, shot, args);
             last_anchor = anchor;

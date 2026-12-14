@@ -124,7 +124,7 @@ Artifact compile_verified(std::string_view source, const std::string& source_has
     const auto header = include / "vf_plugin.hpp";
     const auto bl_header = blend / "blend2d/blend2d.h";
     require(fs::is_regular_file(header) && fs::is_regular_file(bl_header), "Missing native plugin SDK headers");
-    const auto compiler_id = std::string(compiler) + "|plugin-v2|" + __VERSION__ + "|" + std::to_string(sizeof(void*));
+    const auto compiler_id = std::string(compiler) + "|plugin-v3|" + __VERSION__ + "|" + std::to_string(sizeof(void*));
     const auto cache = private_cache();
     const auto sdk = sha256(compiler_id + header.string() + sha256_file(header) + sha256_file(bl_header)
                           + std::to_string(static_cast<long long>(fs::last_write_time(header).time_since_epoch().count()))
@@ -199,7 +199,8 @@ public:
         const auto encoded = props.dump();
         VfFrameCtx fc{width, height, frame, length, fps, frame / fps, double(frame) / std::max(1, length - 1),
                       std::min(width / 1920.0, height / 1080.0), job.c_str(), fonts.c_str(), &props,
-                      art::number, art::string, art::color, art::quote, art::text, art::image, art::film};
+                      art::number, art::string, art::color, art::quote, art::text, art::image, art::film,
+                      art::image_tinted};
         BLContextCookie cookie{};
         require(ctx.save(cookie) == BL_SUCCESS, "Preset context save failed");
         try {
