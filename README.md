@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+  <img alt="Video Unleashed logo" src="assets/logo-light.svg" width="148">
+</picture>
+
 # VIDEO UNLEASHED
 
 ### The AI-native video production engine.
