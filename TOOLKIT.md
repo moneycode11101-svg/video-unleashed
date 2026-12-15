@@ -24,7 +24,7 @@ The project keeps one Node 24 control plane, the existing C++20/Blend2D engine, 
 | Inspect compositor pixels | `vf frames` | Lossless selected RGB PNGs and optional ROI |
 | Check a rendered video | `vf qa` | Technical findings and review artifacts |
 
-`inspect`, `frames` and `qa` answer different questions. Inspect opens an existing video or audio file for the model to see and hear. Frames exports exact compositor pixels before encoding. QA checks a rendered file for technical defects. Sparse inspection sheets cannot establish motion quality or the absence of a one-frame defect.
+`inspect`, `frames` and `qa` answer different questions. Inspect opens an existing video or audio file for the model to see and hear. Frames exports exact compositor pixels before encoding. QA checks technical contracts and records context-dependent review findings. Sparse inspection sheets cannot establish motion quality or the absence of a one-frame defect.
 
 ## Dependencies follow the operation
 
@@ -125,6 +125,26 @@ The default is at most 96 frames. A longer interval automatically reduces sampli
 
 This example assumes the script and shot plan already exist. For an existing recording, use `vf transcribe job/voice.wav --out job` instead of generating TTS. The current model sees the evidence and decides whether to change the shot timing, sources or custom effect. No wrapper model selects the edit.
 
+Project `subtitles:false` supplies the default for all shots; a shot can use `subtitles:true` to reenable captions. `caption:false` still suppresses captions. A project `subtitles` array supplies timed cues, and independent headline/title text remains visible. Simulation and native rendering use the same precedence.
+
+Planning reuses input hashes only within one command, with source identity/version checks and a final consistency check. Subsequent commands hash fresh bytes. Preview cache keys track background/grain only for the shots and inherited holds that use them; explicit input provenance and native-code trust still apply.
+
+### QA findings and explicit expectations
+
+Default `vf qa` returns technical failures separately from `review_findings`: `static_hold`, `repeated_holds`, `shimmer_flicker`, `flash`, `black_ratio` and `no_audio_stream`. Their existing numeric thresholds and measured evidence remain in the report. A finding asks for contextual judgment. An intentional hold, stepped animation or silent deliverable can be valid.
+
+```bash
+# Select stricter requirements when the delivery brief calls for them:
+./bin/vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa \
+  --fail-on repeated_holds,shimmer_flicker,no_audio_stream
+```
+
+`--fail-on` accepts distinct comma-separated finding codes; unknown/empty codes fail. Nonempty declared `voice_wav`, `bgm` or `sfx` also requires an audio stream. Optional source-video audio and automatically discovered files are not inferred by this declaration policy. Geometry/cadence mismatches, missing expected frames/samples and processing errors still fail independently of creative policy. `PASS` covers `technical_and_explicit_expectations`; `editorial_review` stays pending.
+
+Completed reports bind the input video/project bytes and primary cut sheet with SHA-256. Native QA rehashes inputs before publication and exposes the extra full-QA hashing cost as `input_hash_sec`. The grader requires matching input hashes, and a substituted cut sheet fails its artifact check even when it is a valid JPEG. Older unbound reports must be regenerated; modification times are insufficient. This binding does not cover the QA executable or every secondary strip/page/WAV.
+
+Generic grading uses declared audio requirements and technical checks. Named evals retain their listed audio/shimmer expectations. A supplied QA receipt's explicit `fail_on` policy is preserved in grading. Benchmark deltas use compatible task/run pairs and equal effective QA policies, with paired counts and exclusions. Prompt/asset/budget equality still needs experiment evidence; a technical delta does not establish editorial quality.
+
 | Command | Time arguments |
 | --- | --- |
 | `inspect`, `research yt-clip`, `research yt-frames`, `analyze stutter` | `--from` / `--to` are seconds |
@@ -147,3 +167,5 @@ These are selected video capabilities implemented through `vf`, not vendored cop
 `node skill/scripts/doctor.ts` forwards to the same doctor implementation. `node skill/scripts/eye.ts` uses the same inspector and retains the explicitly requested `--ask` reviewer path for older harness calls; it no longer maintains a second extractor. The runner, grader and benchmark remain in `skill/scripts/` for evaluation. They are not required to create or inspect a video.
 
 The [skill](skill/SKILL.md) retains five core guidance lines. Detailed usage lives here so adding a capability does not grow the model's mandatory directing instructions.
+
+The [Model Liberation audit](MODEL_LIBERATION_AUDIT.md) records measured iteration improvements, remaining limitations and the evidence still needed for creative-quality claims.

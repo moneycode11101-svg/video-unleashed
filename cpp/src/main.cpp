@@ -21,7 +21,7 @@ const std::map<std::string, Command> commands{
     {"render", {render, 0, "--project FILE --out DIR [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--encoder auto|h264_videotoolbox|h264_nvenc|libx264] [--workers N]"}},
     {"frames", {frames, 0, "--project FILE --frames N,N,... --out DIR [--roi X,Y,W,H] [--scale FACTOR] [--presets-dir DIR] [--fonts DIR] [--trust-preset NAME=SHA256 ...] [--workers N]"}},
     {"register-preset", {register_preset, 0, "--name NAME --part FILE --trust-sha256 SHA256 [--meta FILE] [--props FILE] [--presets-dir DIR]"}},
-    {"qa", {qa, 0, "[VIDEO] [--video FILE] [--project FILE] --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR]"}},
+    {"qa", {qa, 0, "[VIDEO] [--video FILE] [--project FILE] --out DIR [--motion-strips N] [--motion-dir DIR] [--fonts DIR] [--fail-on CODE,CODE]"}},
     {"analyze cutsheet", {analyze, 2, "VIDEO --out DIR [--every SECONDS] [--threshold FRACTION] [--json]"}},
     {"analyze stutter", {analyze, 2, "VIDEO [--from SECONDS] [--to SECONDS] [--roi X,Y,W,H] [--json]"}},
     {"analyze motion", {analyze, 2, "VIDEO --from FRAME --to FRAME --mode luma|edge|color [--roi X,Y,W,H] [--rgb R,G,B] [--tol N] [--fit] [--json]"}},
@@ -36,6 +36,9 @@ void usage(std::string_view prefix = {}) {
         if (prefix.empty() || name == prefix || name.starts_with(std::string(prefix) + " "))
             std::cout << "vf-core " << name << ' ' << command.syntax << '\n';
     }
+    if (prefix == "qa")
+        std::cout << "PASS covers technical validity and explicit expectations; editorial review remains pending.\n"
+                     "--fail-on promotes named review findings: static_hold,repeated_holds,shimmer_flicker,flash,black_ratio,no_audio_stream\n";
 }
 
 Args parse(int argc, char** argv) {

@@ -55,8 +55,16 @@ Keys media_keys(const Args& args, const Project& p, const std::string& encoder) 
                        "source_hashes", "script_sha256"}) common.erase(name);
     if (common.contains("subtitles") && common["subtitles"].is_array()) common.erase("subtitles");
     if (common.contains("subtitle_style")) common.at("subtitle_style").erase("cues");
+    if (common.contains("editorial")) {
+        // Plate paths and bytes affect only shots whose compositor uses them.
+        // Hash the resolved content below, including plates found by fallback.
+        auto& editorial = common.at("editorial");
+        editorial.erase("bg_video");
+        editorial.erase("grain");
+        if (editorial.empty()) common.erase("editorial");
+    }
     const auto base = digest(json::array({version, common, encoder, p.w, p.h, p.fps, p.cues.empty(),
-                                         content(p.primary), content(p.bg_video), content(p.grain_video)}));
+                                         content(p.primary)}));
     json audio = json::array({version, p.total, p.fps});
     auto track = [&](const json& item) { audio.push_back({item, asset(item)}); };
     for (const auto* key : {"voice_wav", "bgm", "sfx"}) {
@@ -73,6 +81,10 @@ Keys media_keys(const Args& args, const Project& p, const std::string& encoder) 
     for (const auto& shot : shots) {
         const int first = shot.at("_start"), last = shot.at("_end");
         json row = json::array({base, shot});
+        const auto& anchor = shots.at(shot.at("_anchor").get<size_t>());
+        // The extension selects still/GIF decoding paths, so it remains a dependency.
+        if (scene::uses_backdrop(anchor)) row.push_back({"background", outputs::lower_ext(p.bg_video), content(p.bg_video)});
+        if (scene::grain_alpha(anchor) > 0) row.push_back({"grain", outputs::lower_ext(p.grain_video), content(p.grain_video)});
         if (shot.contains("src")) row.push_back(asset(shot));
         if (shot.contains("images")) for (const auto& item : shot.at("images")) row.push_back(asset(item));
         if (shot.at("type") == "head") {

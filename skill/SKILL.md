@@ -7,10 +7,10 @@ description: Research, measure, create, review and benchmark videos from scripts
 
 ## Core (5 lines)
 1. Choose the canvas and frame rate for the brief; use scaled previews to iterate.
-2. Match the spoken line and context to Good and Bad examples in `references/fewshots/catalog.json`.
+2. Use relevant Good and Bad examples in `references/fewshots/catalog.json` when they help the current decision.
 3. Measure reference motion and inspect a scout sheet when they inform the edit.
 4. Choose shot timing in context; write C++20 Blend2D presets (`part.cpp`) when the idea calls for them.
-5. Inspect frames, motion and audio; fix technical defects and judge visual direction in context.
+5. Inspect frames, motion and audio; enforce the declared requirements and judge visual direction in context.
 
 ## Tools & Paths
 - `vf doctor` · [.env.example](../.env.example) · [toolkit guide](../TOOLKIT.md)

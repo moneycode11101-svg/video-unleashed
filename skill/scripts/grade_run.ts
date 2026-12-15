@@ -11,7 +11,15 @@ const skill = join(import.meta.dirname, '..')
 const presetCheck = 'At least one deterministic native C++20 preset is registered with SHA-256'
 const geometryCheck = 'Video geometry matches requested output'
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
-const modified = (file: string) => statSync(file, { bigint: true }).mtimeNs
+
+function fileDigest(file: string) {
+  const fd = openSync(file, 'r')
+  try {
+    const hash = createHash('sha256'), block = Buffer.allocUnsafe(64 * 1024)
+    for (let n; (n = readSync(fd, block, 0, block.length, null)) > 0;) hash.update(block.subarray(0, n))
+    return hash.digest('hex')
+  } finally { closeSync(fd) }
+}
 
 function first(root: string, ...names: string[]) {
   for (const name of names) {
@@ -47,25 +55,34 @@ function probe(video?: string) {
 
 function qa(root: string, video?: string, project?: string): { report: any, sheet?: string } {
   if (!video) return { report: {} }
-  const newest = project && modified(project) > modified(video) ? modified(project) : modified(video)
+  const inputs = { video_sha256: fileDigest(video), project_sha256: project ? fileDigest(project) : null }
+  const matches = (report: any) => report.inputs?.video_sha256 === inputs.video_sha256 &&
+    report.inputs?.project_sha256 === inputs.project_sha256
+  const boundSheet = (report: any, folder: string) => {
+    const sheet = first(folder, 'cutsheet.jpg')
+    return sheet && report.artifacts?.cutsheet_sha256 === fileDigest(sheet) ? sheet : undefined
+  }
   for (const name of ['out/qa/qa_report.json', 'qa/qa_report.json', 'qa_report.json', 'outputs/qa/qa_report.json']) {
     const file = first(root, name)
-    if (file && modified(file) >= newest) return { report: read(file), sheet: first(dirname(file), 'cutsheet.jpg') }
+    if (file) {
+      const report = read(file)
+      if (matches(report)) return { report, sheet: boundSheet(report, dirname(file)) }
+    }
   }
-  if (!project) return { report: {} }
   const core = resolveCore()
   const dest = join(root, 'out', 'qa')
   for (const path of [join(root, 'out'), dest, join(dest, 'qa_report.json'), join(dest, 'cutsheet.jpg')]) {
     if (existsSync(path) && realpathSync(path) !== path) throw new Error('Unexpected QA output symlink')
   }
-  if (!core) return { report: { status: 'ERROR', reason: 'vf-core unavailable' } }
-  const result = spawnSync(core, ['qa', '--video', video, '--project', project, '--out', dest],
+  if (!core) return { report: { status: 'ERROR', reason: 'No QA report bound to these source bytes; vf-core unavailable' } }
+  const result = spawnSync(core, ['qa', '--video', video, ...(project ? ['--project', project] : []), '--out', dest],
     { stdio: ['ignore', 'ignore', 'inherit'], shell: false })
   const file = first(dest, 'qa_report.json')
-  if ((result.status === 0 || result.status === 2) && file && modified(file) >= newest) {
+  if ((result.status === 0 || result.status === 2) && file) {
     const report = read(file)
+    if (!matches(report)) return { report: { status: 'ERROR', reason: 'QA report is not bound to the current source bytes' } }
     if (result.status === 2 && report.status === 'PASS') report.status = 'DEFECT'
-    return { report, sheet: first(dest, 'cutsheet.jpg') }
+    return { report, sheet: boundSheet(report, dest) }
   }
   return { report: { status: 'ERROR' } }
 }
@@ -86,14 +103,6 @@ function validSheet(sheet?: string) {
 function verifiedPreset(root: string): [boolean, string] {
   const object = (value: any) => value !== null && typeof value === 'object' && !Array.isArray(value)
   const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
-  const fileDigest = (file: string) => {
-    const fd = openSync(file, 'r')
-    try {
-      const hash = createHash('sha256'), block = Buffer.allocUnsafe(64 * 1024)
-      for (let n; (n = readSync(fd, block, 0, block.length, null)) > 0;) hash.update(block.subarray(0, n))
-      return hash.digest('hex')
-    } finally { closeSync(fd) }
-  }
   const bundled = new Set<string>()
   const index = join(skill, '..', 'presets', 'cpp', 'index.json')
   if (existsSync(index)) for (const entry of Object.values<any>(read(index).presets)) bundled.add(entry.sha256)
@@ -188,12 +197,22 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
   const usage = timing ? read(timing) : {}
   const info = probe(video)
   const { report, sheet } = qa(root, video, project)
+  const declaration = project ? read(project) : {}
+  const audioRequired = report.expectations?.audio_required === true || ['voice_wav', 'bgm', 'sfx'].some(key => {
+    const value = declaration[key]
+    return value !== undefined && value !== null && value !== '' &&
+      (typeof value !== 'object' || Object.keys(value).length > 0)
+  })
   const checks = new Map<string, { text: string, passed: boolean, evidence: string }>()
   function check(text: string, passed: boolean, evidence: string) {
     checks.set(text, { text, passed: Boolean(passed), evidence })
   }
   const duration = info.duration_sec ?? 0
-  check('Output MP4 exists with valid video and audio streams',
+  const videoCheck = 'Output MP4 exists with valid video stream'
+  const audioCheck = 'Output MP4 exists with valid video and audio streams'
+  check(videoCheck, info.has_video && duration > 0,
+    'video=' + (info.has_video ? 'True' : 'False') + ', duration=' + duration.toFixed(3) + 's')
+  check(audioCheck,
     info.has_video && info.has_audio && duration > 0,
     'video=' + (info.has_video ? 'True' : 'False') + ', audio=' + (info.has_audio ? 'True' : 'False') +
       ', duration=' + duration.toFixed(3) + 's')
@@ -212,8 +231,11 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
   if (spec.require_custom_preset || spec.expectations?.includes(presetCheck)) check(presetCheck, ...verifiedPreset(root))
   const valid = validSheet(sheet)
   check('Visual cut sheet (cutsheet.jpg) was generated for inspection', valid,
-    valid ? 'cutsheet.jpg decoded successfully' : 'Missing or invalid cutsheet.jpg')
-  const requested = [...(spec.expectations ?? checks.keys())]
+    valid ? 'cutsheet.jpg matches the QA artifact hash and decoded successfully' : 'Missing, stale or invalid cutsheet.jpg')
+  const defaults = [audioRequired ? audioCheck : videoCheck, geometryCheck,
+    'vf qa passes with zero defects', 'Visual cut sheet (cutsheet.jpg) was generated for inspection']
+  if (options.maxShimmer !== undefined) defaults.push('Frame-to-frame shimmer stays below ' + maxShimmer + '%')
+  const requested = [...(spec.expectations ?? defaults)]
   if (spec.require_custom_preset && !requested.includes(presetCheck)) requested.push(presetCheck)
   if (!requested.length || new Set(requested).size !== requested.length)
     throw new Error('Empty, duplicate or unsupported eval expectations')
@@ -247,7 +269,9 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
     timing: { total_duration_seconds: usage.total_duration_seconds ?? null, render_seconds: metrics.render_sec ?? null },
     execution_metrics: { total_tokens: usage.total_tokens ?? null, total_tool_calls: usage.total_tool_calls ?? null,
       model: usage.model ?? null, effort: usage.effort ?? null, errors_encountered: Array.isArray(defects) ? defects.length : 1 },
-    video_metrics: { ...info, effective_fps: metrics.effective_fps ?? null, max_shimmer_pct: shimmer, defects }
+    video_metrics: { ...info, effective_fps: metrics.effective_fps ?? null, max_shimmer_pct: shimmer, defects,
+      review_findings: report.review_findings ?? [], qa_status_scope: report.status_scope ?? null,
+      qa_expectations: report.expectations ?? null }
   }
   writeResult(join(root, 'grading.json'), grading)
   return grading
@@ -260,7 +284,7 @@ if (import.meta.main) await cli(() => {
     height: { type: 'string' }, fps: { type: 'string' }
   } })
   if (args.help) {
-    console.log('grade_run.ts --run-dir DIR [--eval-id N] [--evals FILE] [--timing FILE] [--width W] [--height H] [--fps N]\nGeometry: explicit options > eval target > project (without an eval) > 1280x720 at 30fps. Grades technical evidence; creative review remains pending.')
+    console.log('grade_run.ts --run-dir DIR [--eval-id N] [--evals FILE] [--timing FILE] [--width W] [--height H] [--fps N]\nGeometry: explicit options > eval target > project (without an eval) > 1280x720 at 30fps. Generic grading requires declared audio and technical evidence; eval expectations can require audio/shimmer thresholds. Creative review remains pending.')
     return
   }
   if (!args['run-dir']) throw new Error('--run-dir is required')

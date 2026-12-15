@@ -68,6 +68,12 @@ The five-line agent guide remains a compact entry point. Capability details
 belong in command help, schemas, focused references and executable examples.
 Design plans do not become additional mandatory editing instructions.
 
+The [implementation audit](MODEL_LIBERATION_AUDIT.md) checks these boundaries
+against the current code. It records local source-hash reuse, plate-dependent
+preview invalidation, explicit QA expectations, byte-bound feedback and
+compatible paired evaluation. Technical measurements remain separate from
+the unmeasured hypothesis of improved editorial quality.
+
 ## Format and inspection policy
 
 Choose the delivery format from the brief. The current project contract

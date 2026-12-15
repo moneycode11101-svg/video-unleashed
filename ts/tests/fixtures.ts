@@ -13,6 +13,10 @@ export const scripts = join(root, 'skill/scripts')
 export const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 export const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value))
 export const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+export const qaInputs = (video: string, project?: string) => ({
+  video_sha256: digest(readFileSync(video)), project_sha256: project ? digest(readFileSync(project)) : null
+})
+export const qaArtifacts = (sheet: string) => ({ cutsheet_sha256: digest(readFileSync(sheet)) })
 
 export function fixture(t: TestContext) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'vf-test-'))

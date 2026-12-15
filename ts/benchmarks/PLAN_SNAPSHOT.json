@@ -1,0 +1,162 @@
+{
+  "schema": "vf-plan-snapshot-benchmark@1",
+  "scope": "Synthetic plan compile and validation in fresh Node processes, with an existing project and warm filesystem cache; excludes project publication, rendering, speech generation and model quality",
+  "environment": {
+    "platform": "linux",
+    "release": "6.18.64",
+    "arch": "x64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "node": "v24.24.0"
+  },
+  "modules": {
+    "before": {
+      "sha256": "6635cf9b2ffd3105693caa6ad707d8e322ba1c17a143715a38649356208955b7"
+    },
+    "after": {
+      "sha256": "41019ec0e816d70cfed32b4b5ef6a8ddc1c8360948998a9bff312d1a77e82e0c"
+    }
+  },
+  "fixture": {
+    "duration_seconds": 300,
+    "channels": 1,
+    "sample_rate": 48000,
+    "format": "pcm_s16le",
+    "voice_bytes": 28800044,
+    "voice_sha256": "2b048d21f0f60581f1c3285192b9a5dae788d57d26cbe6276e811abb0367c823",
+    "shots": 1,
+    "voice_binding": "vf-voice@1",
+    "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+  },
+  "protocol": {
+    "setup_compiles": 1,
+    "warmups_per_module": 1,
+    "measured_pairs": 6,
+    "order": "alternating",
+    "trace": "separate untimed worker; fs.readSync byte counts, including WAV header reads"
+  },
+  "reads": {
+    "before": {
+      "shots.tsv": 57,
+      "voice.wav": 115200264,
+      "words.json": 380,
+      "lines.json": 435,
+      ".vf-voice.json": 834,
+      "script.txt": 58,
+      "project.json": 771
+    },
+    "after": {
+      "shots.tsv": 38,
+      "voice.wav": 28800132,
+      "words.json": 152,
+      "lines.json": 174,
+      ".vf-voice.json": 834,
+      "script.txt": 29,
+      "project.json": 771
+    }
+  },
+  "trials": [
+    {
+      "engine": "before",
+      "pair": 0,
+      "warmup": true,
+      "wall_ms": 345.0248429999999,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 0,
+      "warmup": true,
+      "wall_ms": 202.05360300000007,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 1,
+      "warmup": false,
+      "wall_ms": 241.19248700000026,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 1,
+      "warmup": false,
+      "wall_ms": 334.33466799999997,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 2,
+      "warmup": false,
+      "wall_ms": 297.219525,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 2,
+      "warmup": false,
+      "wall_ms": 173.88609899999983,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 3,
+      "warmup": false,
+      "wall_ms": 207.30290100000002,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 3,
+      "warmup": false,
+      "wall_ms": 333.5877049999999,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 4,
+      "warmup": false,
+      "wall_ms": 334.8527720000002,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 4,
+      "warmup": false,
+      "wall_ms": 226.4934820000003,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 5,
+      "warmup": false,
+      "wall_ms": 498.11620700000003,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 5,
+      "warmup": false,
+      "wall_ms": 336.5607749999999,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "before",
+      "pair": 6,
+      "warmup": false,
+      "wall_ms": 279.3976499999999,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    },
+    {
+      "engine": "after",
+      "pair": 6,
+      "warmup": false,
+      "wall_ms": 236.70953499999996,
+      "project_sha256": "b961f95dc9177d989bfb8d01850fd85902b1da4031e0f8ee4a0c37518b3ca1b2"
+    }
+  ],
+  "medians_ms": {
+    "before": 333.96118649999994,
+    "after": 231.60150850000014
+  },
+  "passed": true
+}

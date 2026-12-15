@@ -329,7 +329,7 @@ export function simulate(project: string, fonts?: string) {
     }
     if (kind === 'head') checkText(shot.text || shot.title,n,asNumber(shot.size ?? 116,where)*h/1080,null,true,metric(shot.font || design.head_font))
     else if (shot.big_text || kind === 'card' && shot.text) checkText(shot.big_text || shot.text,n,asNumber(shot.size ?? 60,where)*h/1080)
-    if (shot.subtitles !== false && shot.caption !== false) {
+    if ((shot.subtitles ?? data.subtitles) !== false && shot.caption !== false) {
       const center = kind === 'blank_center' || typeof shot.cap_mid === 'string'
       const caption = typeof shot.cap_mid === 'string' ? shot.cap_mid :
         ['blank_center','captions'].includes(kind) && typeof shot.text === 'string' ? shot.text :
@@ -348,7 +348,7 @@ export function simulate(project: string, fonts?: string) {
       while (firstSpan < captionSpans.length && captionSpans[firstSpan][1] <= row.start) firstSpan++
       if (firstSpan >= captionSpans.length || captionSpans[firstSpan][0] >= row.end) continue
     }
-    checkText(row?.text ?? row?.word ?? row,null,size,index+1)
+    if (captionSpans.length) checkText(row?.text ?? row?.word ?? row,null,size,index+1)
   }
   const sounds: {src:string,start:number,end:number|null}[] = []
   for (const key of ['voice_wav','bgm','sfx']) {

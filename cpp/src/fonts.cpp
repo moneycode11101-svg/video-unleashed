@@ -337,7 +337,10 @@ void prepare_type(Project& p) {
 }
 
 std::string caption_for(const Project& p, const json& shot, int frame) {
-    if (!shot.value("subtitles", true) || (shot.contains("caption") && shot.at("caption") == false))
+    // Arrays remain cue data; a project boolean supplies the per-shot default.
+    const auto setting = p.data.find("subtitles");
+    const bool enabled = setting == p.data.end() || !setting->is_boolean() || setting->get<bool>();
+    if (!shot.value("subtitles", enabled) || (shot.contains("caption") && shot.at("caption") == false))
         return {};
     if (shot.contains("cap_mid") && shot.at("cap_mid").is_string())
         return shot.at("cap_mid");

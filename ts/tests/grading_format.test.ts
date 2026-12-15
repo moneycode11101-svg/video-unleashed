@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { delimiter, dirname } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { digest, fixture, read, save } from './fixtures.ts'
+import { digest, fixture, qaArtifacts, qaInputs, read, save } from './fixtures.ts'
 
 const geometryCheck = 'Video geometry matches requested output'
 const presetCheck = 'At least one deterministic native C++20 preset is registered with SHA-256'
@@ -17,7 +17,8 @@ function portraitRun(t: TestContext) {
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=0.125',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1', '-c:a', 'aac', path('out/final.mp4'))
   image('out/qa/cutsheet.jpg')
-  const clean = () => save(path('out/qa/qa_report.json'), { status: 'PASS', defects: [], max_shimmer_pct: 0 })
+  const clean = () => save(path('out/qa/qa_report.json'), { status: 'PASS', defects: [], max_shimmer_pct: 0,
+    inputs: qaInputs(path('out/final.mp4'), path('project.json')), artifacts: qaArtifacts(path('out/qa/cutsheet.jpg')) })
   save(path('project.json'), portrait)
   clean()
   return { ...run, clean }
