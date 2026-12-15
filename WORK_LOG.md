@@ -69,17 +69,23 @@ Completed in this pass:
   recompilation before these successful gates.
 - The refreshed upstream `main` remains `e8b15bd`. No unrelated session changes
   need to be rebased into this pass.
+- `b3d0bda` saved contextual QA, input/primary-sheet binding, compatible QA
+  policy comparisons, the five-line skill update and all associated tests.
 
-Publication remaining:
+Current publication and recovery state:
 
-- Save the completed audit, paired preview benchmark and usage changes, then
-  create the review PR. Code and measurement work is complete. No creative
-  model-quality experiment is claimed.
+The complete implementation, audit, usage changes and both reproducible
+benchmarks are saved on `codex/model-liberation-loop`. The branch's review PR
+is the publication record; check its current state and remote head before
+resuming. `MODEL_LIBERATION_AUDIT.md` contains the remaining optimization list
+and distinguishes completed work from unmeasured editorial hypotheses.
 
-Root owns checkpoints and publication. Parallel reviewers own disjoint plan,
-native cache and QA changes. Check the current remote head and this worktree
-before resuming; another session may update `main`. No performance or quality
-uplift is claimed by this initial recovery checkpoint.
+No creative model-quality experiment or live external-provider benchmark was
+performed. No default-branch merge is implied by these branch checkpoints.
+
+Parallel implementation and independent review are complete. Root owns the
+saved checkpoints and PR. Check the current remote head and working-tree
+status before further edits; another session may update `main`.
 
 ## Resume point — 2026-12-15, Asia/Seoul
 

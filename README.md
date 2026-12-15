@@ -22,7 +22,7 @@ Research · Direct · Render · Evaluate · Iterate
 
 **English** · [한국어](README.ko.md)
 
-[Quickstart](#quickstart) · [Blueprint](BLUEPRINT.md) · [Architecture](#architecture) · [Toolkit](TOOLKIT.md) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
+[Quickstart](#quickstart) · [Blueprint](BLUEPRINT.md) · [Audit](MODEL_LIBERATION_AUDIT.md) · [Architecture](#architecture) · [Toolkit](TOOLKIT.md) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
 
 </div>
 
@@ -47,6 +47,8 @@ We call this approach **Model Liberation**: put capabilities into tools, taste i
 
 The core [agent skill](skill/SKILL.md) is just **five lines of guidance**.
 
+The [implementation audit](MODEL_LIBERATION_AUDIT.md) checks that premise against current behavior: source-hash reuse, local preview invalidation, explicit QA requirements, faithful subtitle controls and compatible evaluation pairs. It separates measured tool improvements from the still-unmeasured creative-quality hypothesis.
+
 | **3.13×** | **6.68×** | **250.3 fps** | **0 npm deps** |
 | :---: | :---: | :---: | :---: |
 | Faster end-to-end render | Faster motion fitting | Native render-only throughput | Native TypeScript control plane |
@@ -60,7 +62,7 @@ The core [agent skill](skill/SKILL.md) is just **five lines of guidance**.
 | **Reference-driven direction** | Inspect YouTube clips, measure cuts, stutter, trajectories and easing curves instead of guessing how an effect works. |
 | **Programmable native VFX** | Write a new C++20 effect, compile it into a native plugin, verify it and reuse it. The six starter presets are a starting point, not a fixed menu. |
 | **Fast iteration** | Simulate a timeline, generate low-resolution drafts and keyframe sheets, and reuse unchanged shots through the preview cache. |
-| **Eyes and ears** | Inspect time-aligned audio and frame sheets; catch shimmer, flashes, black frames and other technical defects with automatic QA. |
+| **Eyes and ears** | Inspect time-aligned audio and frame sheets; measure holds, shimmer, flashes and black intervals while separating technical failures from contextual review. |
 | **Contextual visual taste** | Retrieve both good and bad visual examples with the corresponding narration, situation and design rationale. |
 | **Measurable improvement** | Compare skill-on vs. skill-off runs using success rates, runtime, tokens, tool calls, shimmer and blind visual A/B review. |
 
@@ -158,7 +160,7 @@ cmake --build cpp/build -j
 
 Point a multimodal coding agent with local tool access at [`skill/SKILL.md`](skill/SKILL.md), along with a script or `voice.wav`. For example:
 
-> Read skill/SKILL.md. Produce a narrated editorial explainer from my script. Scout relevant visual assets, measure reference motion where useful, preview the timeline, render the video, inspect the audio and frames, and fix QA defects before delivery.
+> Read skill/SKILL.md. Produce a narrated editorial explainer from my script. Scout relevant visual assets, measure reference motion where useful, preview the timeline, render the video, inspect the audio and frames, review QA findings and fix failed delivery requirements before delivery.
 
 ### Try a local end-to-end render
 
@@ -253,6 +255,10 @@ node skill/scripts/benchmark.ts blind "$root"/eval-1/{with_skill,without_skill}/
 ~~~
 
 The automatic grader measures technical requirements. Blind review is intended to judge visual direction separately. The repository includes the evaluation machinery, not a published external leaderboard or a measured model-quality uplift.
+
+Default QA records holds, cadence, shimmer, flashes, black intervals and missing audio as contextual `review_findings`. Declare stricter requirements with `--fail-on`; nonempty project audio declarations also require audio. `PASS` covers technical and explicit requirements, with editorial review pending. QA binds the input video/project and primary cut sheet by hash, so the grader cannot accept an unrelated cached report or substituted sheet based on file dates.
+
+Aggregation retains all descriptive run summaries, but computes differences only from compatible task/run pairs with matching recorded model, effort, target geometry, checks and effective QA policy. Each metric reports its paired count; incompatible or missing evidence is excluded explicitly. Identical prompts/assets/budgets and a creative benefit still require a controlled experiment. See [the toolkit](TOOLKIT.md#qa-findings-and-explicit-expectations) for the policy and compatibility details.
 
 Grading records the expected geometry and its source: explicit overrides, a fixed eval target, or the declared project for a generic run. Native preset checks validate `part.cpp` and its registration receipt, including recorded probe and hash evidence, without executing the code. Sampled probes do not prove determinism for every input. Task-specific creative criteria remain pending until an actual review supplies evidence.
 
