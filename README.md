@@ -22,7 +22,7 @@ Research · Direct · Render · Evaluate · Iterate
 
 **English** · [한국어](README.ko.md)
 
-[Quickstart](#quickstart) · [Blueprint](BLUEPRINT.md) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
+[Quickstart](#quickstart) · [Blueprint](BLUEPRINT.md) · [Architecture](#architecture) · [Toolkit](TOOLKIT.md) · [Benchmarks](#benchmarks) · [Agent skill](skill/SKILL.md) · [Evaluation](#evaluate-the-harness)
 
 </div>
 
@@ -151,7 +151,7 @@ git clone https://github.com/moneycode11101-svg/video-unleashed.git
 cd video-unleashed
 cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
 cmake --build cpp/build -j
-node skill/scripts/doctor.ts
+./bin/vf doctor
 ~~~
 
 ### Give your agent the toolkit
@@ -175,9 +175,10 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 ./bin/vf twin job/project.json --out job/preview --scale 0.333 --keyframes job/preview.jpg
 ./bin/vf render --project job/project.json --out job/out --workers 2
 ./bin/vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa
+./bin/vf inspect job/out/final.mp4 --out job/review-01 --levels
 ~~~
 
-Inspect `job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4` and the QA output. `twin --keyframes` produces a sheet at the requested scale; the separate call produces the preview movie. See [`.env.example`](.env.example) for optional providers.
+Inspect `job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4`, the QA output and `job/review-01/INDEX.md`. `twin --keyframes` produces a sheet at the requested scale; the separate call produces the preview movie. See [`.env.example`](.env.example) for optional providers.
 
 ### Inspect selected frames and regions
 
@@ -192,11 +193,20 @@ Frame indices start at zero. Supply up to 4096 distinct comma-separated indices;
 
 Open the PNG paths listed in `job/inspect/frames.json` (`vf-frames@1`); it records canvas dimensions, ROI, timestamps and `rgb_sha256` pixel hashes. Each export has its own `frames-<unique>` directory. The manifest is replaced atomically after the export succeeds, and earlier exports remain available. ROI extraction crops a fully composed frame; source videos may still decode intervening frames.
 
+### Research and observation through the same CLI
+
+```bash
+./bin/vf research collect "topic and primary sources" --out job/research --read 2
+./bin/vf inspect job/out/final.mp4 --from 3 --to 8 --out job/review-02 --levels
+```
+
+Research packets preserve search responses and explicitly requested page bodies with URLs and hashes. Inspection packets contain bounded frame sheets with actual decoded times, optional WAV audio and quantitative audio levels. The current model reads the evidence directly. See [the unified toolkit guide](TOOLKIT.md) for source selection, shared job paths, dependencies and compatibility with older scripts.
+
 ## The complete tool belt
 
 | Stage | CLI / Tool | Evidence and outputs |
 | --- | --- | --- |
-| Research | `vf research web\|yt-transcript\|yt-clip\|yt-frames` | Search results, timed captions, clips and frame sheets |
+| Research | `vf research web\|read\|collect\|yt-transcript\|yt-clip\|yt-frames` | Search excerpts, saved source bodies, timed captions, clips and frame sheets |
 | Scout & stage | `vf scout`, `vf library` | Numbered contact sheets, attribution, SHA-256 staged assets |
 | Measure reference | `vf analyze cutsheet\|stutter\|motion` | Shot boundaries, effective fps, motion trajectories and easing fits |
 | Voice & timing | `vf tts`, `vf transcribe` | Narration WAV, word and line timestamps |
@@ -204,7 +214,8 @@ Open the PNG paths listed in `job/inspect/frames.json` (`vf-frames@1`); it recor
 | Plan & preview | `vf plan`, `vf sim`, `vf twin` | Timed project JSON, warnings, cached drafts and keyframes |
 | Create & render | `vf register-preset`, `vf render` | Verified native plugins, frame rendering and encoded MP4 |
 | Inspect pixels | `vf frames` | Lossless RGB PNGs, ROI crops, timestamps and pixel hashes |
-| Verify | `vf qa`, [`eye.ts`](skill/scripts/eye.ts) | Technical defect reports, cutsheets and time-aligned audiovisual review |
+| Observe & verify | `vf inspect`, `vf qa` | Timestamped frames/audio, optional loudness measurements and technical defect reports |
+| Check capabilities | `vf doctor` | Local requirements by operation; no service calls |
 | Learn | [Few-shot catalog](skill/references/fewshots/catalog.json) | Good/Bad examples with context |
 | Evaluate | [Runner](skill/scripts/runner.ts), [Grader](skill/scripts/grade_run.ts), [Benchmark](skill/scripts/benchmark.ts) | Timing, token usage, pass rate and blind A/B review |
 
@@ -256,7 +267,7 @@ npm test
 
 - Wikimedia Commons (photos), Openverse (sound effects) and Iconify (icons) can be used without API keys; verify asset licenses for your intended use.
 - Optional Python adapters: `faster-whisper` for ASR and `rembg` for neural mattes.
-- [`doctor.ts`](skill/scripts/doctor.ts) checks local tooling; [`.env.example`](.env.example) documents optional provider configuration.
+- `vf doctor` checks local tooling by capability; [`.env.example`](.env.example) documents optional provider configuration.
 
 ---
 

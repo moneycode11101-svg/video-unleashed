@@ -151,7 +151,7 @@ git clone https://github.com/moneycode11101-svg/video-unleashed.git
 cd video-unleashed
 cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
 cmake --build cpp/build -j
-node skill/scripts/doctor.ts
+./bin/vf doctor
 ~~~
 
 ### 에이전트에게 툴킷 제공하기
@@ -175,9 +175,10 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 ./bin/vf twin job/project.json --out job/preview --scale 0.333 --keyframes job/preview.jpg
 ./bin/vf render --project job/project.json --out job/out --workers 2
 ./bin/vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa
+./bin/vf inspect job/out/final.mp4 --out job/review-01 --levels
 ~~~
 
-`job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4`, QA 출력 결과를 확인하세요. `twin --keyframes`는 지정한 축척의 시트를 만들며, 별도 호출이 프리뷰 영상을 만듭니다. 선택적 외부 서비스 설정은 [`.env.example`](.env.example)를 참고하세요.
+`job/preview/final.mp4`, `job/preview.jpg`, `job/out/final.mp4`, QA 출력과 `job/review-01/INDEX.md`를 확인하세요. `twin --keyframes`는 지정한 축척의 시트를 만들며, 별도 호출이 프리뷰 영상을 만듭니다. 선택적 외부 서비스 설정은 [`.env.example`](.env.example)를 참고하세요.
 
 ### 원하는 프레임과 영역 검사하기
 
@@ -192,11 +193,20 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 `job/inspect/frames.json`(`vf-frames@1`)에 기록된 PNG 경로를 여세요. 캔버스 크기, ROI, 타임스탬프, 픽셀 해시 `rgb_sha256`도 기록됩니다. 실행마다 별도의 `frames-<unique>` 디렉터리를 만들고, 추출에 성공하면 매니페스트를 원자적으로 교체합니다. 이전 결과는 그대로 남습니다. ROI는 전체 프레임을 합성한 후 잘라내며, 소스 영상의 중간 프레임을 디코딩할 수도 있습니다.
 
+### 리서치부터 관찰까지 하나의 CLI
+
+```bash
+./bin/vf research collect "주제와 1차 출처" --out job/research --read 2
+./bin/vf inspect job/out/final.mp4 --from 3 --to 8 --out job/review-02 --levels
+```
+
+`research`는 검색 응답과 명시적으로 요청한 원문을 URL·해시와 함께 보존합니다. `inspect`는 실제 디코딩 시각을 기록한 프레임·시트, 선택적 WAV, 정량 음량 측정을 한 폴더에 만듭니다. 현재 모델이 이 근거를 직접 보고 다음 편집을 결정합니다. 소재 선택부터 음성·타임라인·관찰까지의 연결과 의존성은 [통합 툴킷 안내](TOOLKIT.md)에 정리했습니다.
+
 ## 전체 도구 목록
 
 | 제작 단계 | CLI / 도구 | 결과물 및 검증 자료 |
 | --- | --- | --- |
-| 리서치 | `vf research web\|yt-transcript\|yt-clip\|yt-frames` | 검색 결과, 시간 정보가 있는 자막, 클립, 프레임 시트 |
+| 리서치 | `vf research web\|read\|collect\|yt-transcript\|yt-clip\|yt-frames` | 검색 발췌, 보존한 원문, 시간 정보가 있는 자막, 클립, 프레임 시트 |
 | 소스 탐색 및 준비 | `vf scout`, `vf library` | 번호가 매겨진 콘택트 시트, 출처, SHA-256으로 관리되는 에셋 |
 | 레퍼런스 측정 | `vf analyze cutsheet\|stutter\|motion` | 컷 경계, 실효 fps, 모션 궤적, 이징 피팅 |
 | 음성 및 타이밍 | `vf tts`, `vf transcribe` | 내레이션 WAV, 단어 및 문장 타임스탬프 |
@@ -204,7 +214,8 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 | 계획 및 프리뷰 | `vf plan`, `vf sim`, `vf twin` | 시간 정보가 있는 프로젝트 JSON, 경고, 캐시된 초안 및 키프레임 |
 | 제작 및 렌더링 | `vf register-preset`, `vf render` | 검증된 네이티브 플러그인, 프레임 렌더링, 인코딩된 MP4 |
 | 픽셀 검사 | `vf frames` | 무손실 RGB PNG, ROI 추출, 타임스탬프, 픽셀 해시 |
-| 검수 | `vf qa`, [`eye.ts`](skill/scripts/eye.ts) | 기술적 결함 리포트, 컷시트, 시간축이 맞춰진 시청각 검토 |
+| 관찰 및 검수 | `vf inspect`, `vf qa` | 실제 시각이 기록된 프레임·음성, 선택적 음량 측정, 기술적 결함 리포트 |
+| 환경 점검 | `vf doctor` | 작업별 로컬 의존성; 외부 서비스 호출 없음 |
 | 사례 활용 | [Few-shot 카탈로그](skill/references/fewshots/catalog.json) | 맥락이 담긴 Good/Bad 사례 |
 | 평가 | [Runner](skill/scripts/runner.ts), [Grader](skill/scripts/grade_run.ts), [Benchmark](skill/scripts/benchmark.ts) | 실행 시간, 토큰 사용량, 성공률, 블라인드 A/B 리뷰 |
 
@@ -256,7 +267,7 @@ npm test
 
 - Wikimedia Commons(사진), Openverse(효과음), Iconify(아이콘)는 API 키 없이 사용할 수 있습니다. 사용 목적에 맞는 에셋 라이선스를 확인하세요.
 - 선택적 Python 어댑터: 음성 인식용 `faster-whisper`, 신경망 매팅용 `rembg`.
-- [`doctor.ts`](skill/scripts/doctor.ts)는 로컬 도구 환경을 점검하며, [`.env.example`](.env.example)는 선택적 서비스 설정을 안내합니다.
+- `vf doctor`는 작업별 로컬 도구 환경을 점검하며, [`.env.example`](.env.example)는 선택적 서비스 설정을 안내합니다.
 
 ---
 
