@@ -35,11 +35,16 @@ Completed in this pass:
   arrays and headline/title text retain their roles. **16/16 targeted Node
   tests** and the native **vf-frames** suite passed, including actual RGB
   comparisons of disabled/reenabled captions and retained titles.
+- `3f5b2f2` saved consistent project/shot subtitle controls.
+- Preview cache keys now include background/grain bytes only for shots that
+  use them, including hold anchors, while retaining decoder-extension identity.
+  The new native regression fails against the original binary and passes on
+  the updated binary. Used/unused edits, fallback paths, input validation and
+  decoded cached-versus-fresh output parity passed in **vf-twin**. A paired
+  wall-time report is still pending; cache locality is verified separately.
 
 In progress, not yet validated:
 
-- Invalidate native preview shots only for background/grain inputs they use,
-  including inherited hold-shot dependencies.
 - Separate context-dependent motion/audio review from unconditional technical
   failures in generic QA, while retaining explicit task expectations.
 - Bind QA evidence to source bytes rather than file modification times.
