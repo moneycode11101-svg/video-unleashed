@@ -97,3 +97,27 @@ test('benchmark compares expected geometry and check identities independently of
   assert.equal(result.comparison.pairs.length, 1)
   assert.equal(Number(result.run_summary.delta.pass_rate), .2)
 })
+
+test('benchmark pairs QA pass rates only under the same recorded effective policy', t => {
+  const { dir } = fixture(t)
+  const policy = (fail_on: string[], audio_required = false) => ({
+    qa_status_scope: 'technical_and_explicit_expectations', qa_expectations: { fail_on, audio_required }
+  })
+  const expectations = Array.from({ length: 5 }, (_, i) => ({
+    text: i === 0 ? 'vf qa passes with zero defects' : 'Check ' + i, passed: true
+  }))
+  const variants = [
+    [policy([]), policy(['static_hold'])],
+    [policy([]), {}],
+    [policy(['flash', 'static_hold']), policy(['static_hold', 'flash'])],
+    [policy([], true), policy([], false)]
+  ]
+  variants.forEach(([left, right], i) => {
+    graded(dir, 1, 'with_skill', i + 1, 5, { expectations, video_metrics: left })
+    graded(dir, 1, 'without_skill', i + 1, 5, { expectations, video_metrics: right })
+  })
+  const result = aggregateBenchmark(dir)
+  assert.deepEqual(result.comparison.pairs.map(pair => pair.key), ['eval-1/run-3'])
+  assert.equal(result.comparison.excluded.length, 3)
+  assert.ok(result.comparison.excluded.every(pair => pair.reasons.some(reason => reason.includes('QA policy'))))
+})

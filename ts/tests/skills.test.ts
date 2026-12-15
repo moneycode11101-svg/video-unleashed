@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { digest, fixture, read, root, save } from './fixtures.ts'
+import { digest, fixture, qaArtifacts, qaInputs, read, root, save } from './fixtures.ts'
 
 test('doctor reports tools and configured names, never environment values', t => {
   const { skill, tool } = fixture(t)
@@ -90,7 +90,8 @@ test('grade_run measures a real video, preserves eval text, and rejects defects 
   save(path('timing.json'), { total_duration_seconds: 12.75, total_tokens: 352, total_tool_calls: 3 })
   save(path('out/telemetry.json'), { render_sec: 0.75, effective_fps: 70 })
   const qaPath = path('out/qa/qa_report.json')
-  const clean = { status: 'PASS', defects: [], max_shimmer_pct: 0.48 }
+  const clean = { status: 'PASS', defects: [], max_shimmer_pct: 0.48,
+    inputs: qaInputs(path('out/final.mp4'), path('project.json')), artifacts: qaArtifacts(path('out/qa/cutsheet.jpg')) }
   save(qaPath, clean)
   const evals = read(join(root, 'skill/evals/evals.json')).evals
   function grade(id: number, status = 0) {
@@ -123,7 +124,7 @@ test('grade_run measures a real video, preserves eval text, and rejects defects 
   assert.equal(grade(2, 2).summary.failed, 1)
   save(qaPath, { ...clean, max_shimmer_pct: 3.5 })
   assert.equal(grade(3, 2).summary.failed, 1)
-  save(qaPath, { status: 'DEFECT', defects: ['flash'] })
+  save(qaPath, { status: 'DEFECT', defects: ['flash'], inputs: clean.inputs, artifacts: clean.artifacts })
   assert.equal(grade(1, 2).summary.failed, 2)
   save(qaPath, clean)
   writeFileSync(path('out/qa/cutsheet.jpg'), 'not an image')
@@ -214,7 +215,10 @@ test('a stale passing report cannot override a fresh native QA defect', t => {
     'const args = process.argv.slice(2)',
     'if (args[0] !== "qa" || !args.includes("--video") || !args.includes("--project")) process.exit(1)',
     'const file = require("node:path").join(args[args.indexOf("--out")+1], "qa_report.json")',
-    'fs.writeFileSync(file,JSON.stringify({status:"DEFECT",defects:["flash"],max_shimmer_pct:0.2}))',
+    'const hash = file => require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex")',
+    'const inputs = {video_sha256:hash(args[args.indexOf("--video")+1]),project_sha256:hash(args[args.indexOf("--project")+1])}',
+    'const artifacts = {cutsheet_sha256:hash(require("node:path").join(args[args.indexOf("--out")+1],"cutsheet.jpg"))}',
+    'fs.writeFileSync(file,JSON.stringify({status:"DEFECT",defects:["flash"],max_shimmer_pct:0.2,inputs,artifacts}))',
     'process.exit(2)'
   ].join('\n'))
   skill('grade_run', ['--run-dir', dir, '--eval-id', '1'], 2, { VU_CORE_BIN: mock })

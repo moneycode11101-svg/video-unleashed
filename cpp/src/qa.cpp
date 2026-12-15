@@ -1,11 +1,42 @@
 #include "vf_outputs.hpp"
 #include <deque>
 #include <iomanip>
+#include <set>
 #include <sstream>
 
 namespace vf {
 namespace {
 constexpr double epsilon = 1e-7;
+
+Strings requested_failures(const Args& args) {
+    const std::set<std::string> known{"static_hold", "repeated_holds", "shimmer_flicker", "flash",
+                                      "black_ratio", "no_audio_stream"};
+    Strings result;
+    if (!args.has("fail-on")) return result;
+    const auto value = args.get("fail-on");
+    size_t start = 0;
+    for (;;) {
+        const auto comma = value.find(',', start);
+        const auto code = value.substr(start, comma == std::string::npos ? comma : comma - start);
+        if (!known.contains(code) || std::find(result.begin(), result.end(), code) != result.end())
+            throw std::invalid_argument("Expected distinct QA finding codes in --fail-on");
+        result.push_back(code);
+        if (comma == std::string::npos) return result;
+        start = comma + 1;
+    }
+}
+
+json expectations_for(const json& project, const Strings& fail_on) {
+    Strings audio_basis;
+    // An optional video's mute=false does not prove that its source has audio.
+    // QA may run on an exported project without its original source media.
+    for (const auto* key : {"voice_wav", "bgm", "sfx"})
+        if (project.contains(key) && !project.at(key).is_null() && !project.at(key).empty())
+            audio_basis.emplace_back(std::string("project.") + key);
+    if (std::find(fail_on.begin(), fail_on.end(), "no_audio_stream") != fail_on.end())
+        audio_basis.emplace_back("fail_on:no_audio_stream");
+    return {{"fail_on", fail_on}, {"audio_required", !audio_basis.empty()}, {"audio_basis", audio_basis}};
+}
 
 std::string decimal(double v, int precision = 2) {
     std::ostringstream out;
@@ -391,8 +422,12 @@ double audio_duration(const fs::path& wav) {
 }
 
 json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& project_file, int strips,
-                   const fs::path& fonts) {
+                   const fs::path& fonts, const Strings& fail_on) {
     const double start = now_sec();
+    const bool specified = !project_file.empty();
+    const json project = specified ? read_json(project_file) : json::object();
+    if (!project.is_object()) throw std::runtime_error("Invalid QA project");
+    const auto expectations = expectations_for(project, fail_on);
     const auto info = json::parse(capture({"ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
         "-show_entries", "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,time_base,duration,start_time,nb_frames:format=duration",
         "-of", "json", video.string()}));
@@ -401,8 +436,9 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
         if (st.value("codec_type", "") == "video" && stream.is_null()) stream = st;
         if (st.value("codec_type", "") == "audio" && audio.is_null()) audio = st;
     }
-    if (stream.is_null()) return json{{"defects", {"no_video_stream"}}, {"total_frames", 0}};
-    const bool has_audio = !audio.is_null(), specified = !project_file.empty();
+    if (stream.is_null()) return json{{"defects", {"no_video_stream"}}, {"total_frames", 0},
+                                     {"review_findings", json::array()}, {"expectations", expectations}};
+    const bool has_audio = !audio.is_null();
     const int width = stream.at("width"), height = stream.at("height");
     double fps = ratio(stream.value("avg_frame_rate", "0/0"));
     if (fps <= 0) fps = ratio(stream.value("r_frame_rate", "0/0"));
@@ -411,8 +447,6 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
         throw std::runtime_error("Invalid video metadata");
     if (strips && (strips < 30 || strips > 60 || fps + .001 < strips))
         throw std::runtime_error("Motion strips require 30-60 fps no higher than the source; no frame duplication");
-    const json project = specified ? read_json(project_file) : json::object();
-    if (!project.is_object()) throw std::runtime_error("Invalid QA project");
     const double expected_fps = number(project, "fps", project.value("bg_mode", "") == "paper" ? 60 : 30);
     if (expected_fps <= 0 || expected_fps > 240) throw std::runtime_error("Invalid project fps");
     const double tolerance = std::max(.05, 1.1 / std::max(fps, 1.0));
@@ -420,8 +454,17 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
     if (!shots.is_array()) throw std::runtime_error("Expected an array of shots");
     if (shots.empty()) shots.push_back({{"start", 0.}, {"end", duration}});
     auto targets = targets_for(shots);
-    Strings defects, warnings;
-    if (!has_audio) defects.emplace_back("no_audio_stream");
+    Strings defects, warnings, review_findings;
+    const auto finding = [&](const std::string& code) {
+        review_findings.push_back(code);
+        if (std::find(fail_on.begin(), fail_on.end(), code) != fail_on.end()) defects.push_back(code);
+    };
+    if (!has_audio) {
+        finding("no_audio_stream");
+        if (expectations.at("audio_required").get<bool>() &&
+            std::find(defects.begin(), defects.end(), "no_audio_stream") == defects.end())
+            defects.emplace_back("no_audio_stream");
+    }
     if (project.value("width", width) != width || project.value("height", height) != height)
         defects.emplace_back("project_resolution");
     double intended = 0;
@@ -493,15 +536,15 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
     motion.finish(duration);
     still.close(duration);
     if (!still.holds.empty()) {
+        finding("static_hold");
         if (!specified && !strips && still.uniform) warnings.emplace_back("static_hold_uniform_signal");
-        else defects.emplace_back("static_hold");
     }
     const auto pages = motion_pages.finish(duration, defects);
     if (!targets.empty() || size_t(board.size) != shots.size()) defects.emplace_back("missing_shot_samples");
-    if (!scenes.flashes.empty()) defects.emplace_back("flash");
-    if (scenes.black_sec / duration >= .9) defects.emplace_back("black_ratio");
-    if (motion.stutter && project.value("bg_mode", "") != "editorial") defects.emplace_back("repeated_holds");
-    if (motion.max_shimmer >= 3.5) defects.emplace_back("shimmer_flicker");
+    if (!scenes.flashes.empty()) finding("flash");
+    if (scenes.black_sec / duration >= .9) finding("black_ratio");
+    if (motion.stutter) finding("repeated_holds");
+    if (motion.max_shimmer >= 3.5) finding("shimmer_flicker");
     if (number(stream, "nb_frames", seen) != seen) defects.emplace_back("frame_count");
     if (specified && (!gaps.empty() || seen != expected_count ||
         std::abs(fps - expected_fps) > std::max(.001, expected_fps * .0001))) defects.emplace_back("project_cadence");
@@ -533,6 +576,7 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
         {"strip_pages", strip.files}, {"bundle_samples", sheets.size}, {"bundle_pages", sheets.files},
         {"motion_strips", pages}, {"max_static_hold_sec", still.longest}, {"max_shimmer_pct", motion.max_shimmer},
         {"static_holds", still.holds}, {"warnings", warnings},
+        {"review_findings", review_findings}, {"expectations", expectations},
         {"thresholds", {{"static_hold_sec", 1.0}, {"static_rgb_delta", 10}, {"static_channel_fraction", .001},
                         {"scene_score", 12}, {"flash_delta", 25}, {"black_ratio", .90},
                         {"short_holds_per_sec", 6}, {"shimmer_pct_max", 3.5}}},
@@ -567,23 +611,40 @@ int qa(const Args& args) {
     try {
         video = asset_path({}, video);
         if (!project.empty()) project = asset_path({}, project);
+        const auto fail_on = requested_failures(args);
         const int strips = args.integer("motion-strips", 0);
         if (!strips && args.has("motion-dir")) throw std::invalid_argument("--motion-dir requires --motion-strips");
         const fs::path motion = args.get("motion-dir", (out.parent_path() / ("motion_" + std::to_string(strips) + "fps")).string());
+        double input_hash_sec = 0;
+        const auto input_hashes = [&] {
+            const auto start = now_sec();
+            json hashes{{"video_sha256", sha256_file(video)},
+                        {"project_sha256", project.empty() ? json(nullptr) : json(sha256_file(project))}};
+            input_hash_sec += now_sec() - start;
+            return hashes;
+        };
+        const auto inputs = input_hashes();
         outputs::Scratch working(out);
-        result = inspect_movie(video, working.path(), project, strips, fs::path(args.get("fonts")));
+        result = inspect_movie(video, working.path(), project, strips, fs::path(args.get("fonts")), fail_on);
+        const auto sheet = working.path() / "cutsheet.jpg";
+        result["artifacts"] = {{"cutsheet_sha256", fs::is_regular_file(sheet) ? json(sha256_file(sheet)) : json(nullptr)}};
+        if (input_hashes() != inputs) throw std::runtime_error("QA input changed during processing");
+        result["inputs"] = inputs;
+        result["input_hash_sec"] = input_hash_sec;
         publish_evidence(working.path(), out, motion, {video, project});
         code = result.at("defects").empty() ? 0 : 2;
     } catch (const std::exception& error) {
         result = json{{"error", "qa_processing"}, {"detail", std::string(error.what()).substr(0, 300)}};
     }
     result["schema"] = "vf-qa@1";
+    result["status_scope"] = "technical_and_explicit_expectations";
+    result["editorial_review"] = {{"status", "pending"}};
     result["exit_code"] = code;
     result["status"] = code == 0 ? "PASS" : code == 1 ? "ERROR" : "DEFECT";
     write_json(report, result);
     json summary;
-    for (const auto* key : {"status", "exit_code", "defects", "total_frames", "max_static_hold_sec",
-                           "max_shimmer_pct", "warnings", "error", "detail"})
+    for (const auto* key : {"status", "status_scope", "exit_code", "defects", "review_findings", "editorial_review",
+                           "expectations", "inputs", "artifacts", "input_hash_sec", "total_frames", "max_static_hold_sec", "max_shimmer_pct", "warnings", "error", "detail"})
         if (result.contains(key)) summary[key] = result.at(key);
     std::cout << summary.dump() << '\n';
     return code;

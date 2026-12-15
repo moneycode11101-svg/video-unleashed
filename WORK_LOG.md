@@ -41,15 +41,40 @@ Completed in this pass:
   The new native regression fails against the original binary and passes on
   the updated binary. Used/unused edits, fallback paths, input validation and
   decoded cached-versus-fresh output parity passed in **vf-twin**. A paired
-  wall-time report is still pending; cache locality is verified separately.
+  wall-time report measured six alternating pairs per condition: used-plate
+  edits **1.753524 s -> 1.055853 s**; disabled-plate edits **1.620080 s ->
+  0.588792 s**. All 12 pairs matched decoded RGB hashes and verified 36 video
+  packets. These are three-second synthetic cached previews only.
+- `376f1c2` saved the native plate-cache implementation and regressions.
+- QA now separates contextual review signals from technical and explicit
+  requirements. Reports retain all detector evidence, recorded policy and
+  pending editorial review. The grader follows the same distinction.
+- QA binds video/project bytes and the primary cut sheet. Preserved timestamps
+  cannot authorize an unrelated cached result, and a substituted valid JPEG
+  fails the sheet expectation. Full QA's extra source hashing is reported;
+  preview commands do not acquire that work.
+- Independent code review identified two additional evidence gaps: unmatched
+  QA policies in benchmark pairs and unbound cut sheets. Both were fixed and
+  re-reviewed with no further blocker. Effective QA policy now participates
+  in pairing, including order-independent `fail_on` sets.
+- Final **136/136 Node tests passed**, with zero failures or skipped tests,
+  in 26.807 seconds. The earlier full run found only an existing human-output
+  sentence assertion; its original wording was restored, the focused four
+  tests passed, and the full suite was rerun successfully.
+- All **7 native CTest suites passed** in 55.85 seconds. The final QA-only
+  cut-sheet binding was rebuilt and **vf-qa passed again in 9.52 seconds**.
+  Real FFmpeg pixels and a real Clang 19 plugin toolchain were used; no native
+  suite was skipped. The final measured binary hash is recorded with the
+  preview benchmark. An intermediate source/build race was resolved by forced
+  recompilation before these successful gates.
+- The refreshed upstream `main` remains `e8b15bd`. No unrelated session changes
+  need to be rebased into this pass.
 
-In progress, not yet validated:
+Publication remaining:
 
-- Separate context-dependent motion/audio review from unconditional technical
-  failures in generic QA, while retaining explicit task expectations.
-- Bind QA evidence to source bytes rather than file modification times.
-- Record measured improvements, remaining architecture limits and unsupported
-  creative-quality claims in a focused audit report, outside the core skill.
+- Save the completed audit, paired preview benchmark and usage changes, then
+  create the review PR. Code and measurement work is complete. No creative
+  model-quality experiment is claimed.
 
 Root owns checkpoints and publication. Parallel reviewers own disjoint plan,
 native cache and QA changes. Check the current remote head and this worktree

@@ -149,7 +149,7 @@ void negative_qa(const std::string& exe, const fs::path& dir) {
             "-f", "lavfi", "-i", "sine=frequency=330:duration=1:sample_rate=48000",
             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", flash});
     auto out = dir / "defects";
-    expect({exe, "qa", "--video", flash, "--out", out}, 2);
+    expect({exe, "qa", "--video", flash, "--out", out, "--fail-on", "shimmer_flicker"}, 2);
     auto report = read_json(out / "qa_report.json");
     check(report["exit_code"] == 2 && report["max_shimmer_pct"].get<double>() >= 3.5 &&
           std::find(report["defects"].begin(), report["defects"].end(), "shimmer_flicker") != report["defects"].end(),

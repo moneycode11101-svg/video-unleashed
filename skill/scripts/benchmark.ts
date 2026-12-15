@@ -42,6 +42,7 @@ function record(root: string, task: string, configuration: string, run: string) 
     eval_id: grading.eval_id ?? identifier(task.slice(5)),
     eval_name: grading.eval_name ?? task,
     grading_scope: grading.grading_scope ?? null, expected_geometry: grading.expected_geometry ?? null,
+    qa_status_scope: video.qa_status_scope ?? null, qa_expectations: video.qa_expectations ?? null,
     creative_review: grading.creative_review ?? null,
     configuration, model: execution.model || timing.model || null,
     effort: execution.effort || timing.effort || null, run_number: identifier(run.slice(4)),
@@ -94,6 +95,20 @@ function compatibility(left: Run, right: Run) {
   const ca = checks(left), cb = checks(right)
   if (!ca || !cb) reasons.push('missing or inconsistent technical checks')
   else if (ca !== cb) reasons.push('different technical checks')
+  if ([left, right].some(run => Array.isArray(run.expectations) &&
+      run.expectations.some(item => item?.text === 'vf qa passes with zero defects'))) {
+    const policy = (run: Run) => {
+      const value = run.qa_expectations
+      return run.qa_status_scope === 'technical_and_explicit_expectations' && value &&
+        typeof value.audio_required === 'boolean' && Array.isArray(value.fail_on) &&
+        value.fail_on.every(code => typeof code === 'string' && code.trim()) &&
+        new Set(value.fail_on).size === value.fail_on.length
+        ? JSON.stringify([run.qa_status_scope, [...value.fail_on].sort(), value.audio_required]) : null
+    }
+    const pa = policy(left), pb = policy(right)
+    if (!pa || !pb) reasons.push('missing effective QA policy')
+    else if (pa !== pb) reasons.push('different effective QA policy')
+  }
   return reasons
 }
 
@@ -122,7 +137,7 @@ function markdown(meta: Metadata, summary: Record<string, Summary>, delta: Delta
   const lines = [
     '# Benchmark — ' + escape(meta.skill_name), '',
     meta.timestamp + ' · Evals ' + escape(meta.evals_run.join(', ')) + ' · Mean ± sample SD', '',
-    'Configuration rows are descriptive. Pass rate summarizes technical checks; editorial judgment is separate.', '',
+    'Configuration rows are descriptive. Pass rate summarizes technical checks. Editorial judgment is recorded separately.', '',
     '| Configuration | Runs | Pass rate | Time (s) | Tokens | Max shimmer (%) |',
     '| :--- | ---: | ---: | ---: | ---: | ---: |'
   ]
@@ -202,7 +217,7 @@ export function aggregateBenchmark(iteration: string, skillName = 'video-unleash
     evals_run: [...new Set(runs.map(r => r.eval_id))].sort(), configurations: configs
   }
   const notes = [
-    'Configuration means describe all recorded runs; paired differences use matching eval/run keys with the same recorded model, effort, expected geometry and technical checks.',
+    'Configuration means describe all recorded runs; paired differences use matching eval/run keys with the same recorded model, effort, expected geometry and technical checks, including the effective QA policy when QA pass/fail is graded.',
     'Unmatched or incompatible runs are excluded from differences, not from descriptive summaries. A metric uses only pairs measured on both sides; unpaired or missing observations cannot be filled by a configuration mean.',
     'These controls do not verify identical prompts, source assets, time/token budgets or independent execution. Paired descriptive differences alone do not establish a causal tool benefit or editorial quality uplift.',
     'Editorial judgments remain in each run or blind review artifact; technical pass rate is not an editorial score.'
