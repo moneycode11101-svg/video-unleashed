@@ -27,7 +27,7 @@ an interrupted session does not lose completed work.
   with explicit mixed-image regions and limits on static-image claims. All
   four original PNG files are unchanged. **3/3 targeted tests** passed for
   image/region references, guide links and the illustrated bar geometry.
-- This checkpoint routes YouTube frame observation through the same inspector
+- `bdc6c31` routes YouTube frame observation through the same inspector
   as local media, retains the older flat artifact names, bounds sampling and
   protects existing packets. The source request and actual downloaded-clip
   timestamps are separated. **24/24 related tests** passed, including four new
@@ -45,6 +45,13 @@ observation, explicit TTS pause control and contextual fewshot cases are
 verified. PR #1 is the publication and integration record; check its current
 state and the remote branch before starting further work. Preserve the
 individual checkpoint commits when integrating this branch.
+
+The initial attempt to merge PR #1 into `main` was blocked by automatic
+approval review because explicit authorization for that publication step
+was not present. That attempt did not change `main`. All code and validation
+remain saved on the remote integration branch. Before retrying publication,
+check the user's current approval and the live PR state; do not bypass the
+review through another write path.
 
 The voice review also identified a separate potential extension: explicitly
 replacing TTS timing with ASR inside the same job. The existing voice binding
