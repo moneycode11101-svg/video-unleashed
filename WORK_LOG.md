@@ -19,11 +19,15 @@ an interrupted session does not lose completed work.
 - On resume, remote `main` was still `bfc0749` and the PR head was `be56b3c`.
   The PR was open and mergeable. The working tree started clean.
 - `a501c28`: pushed the resume checkpoint and recovery instructions.
-- This checkpoint preserves explicit TTS gaps and makes internal pause
+- `78170ae` preserves explicit TTS gaps and makes internal pause
   compaction opt-in with `--compact-pauses`. Exact PCM, word/line timings,
   plan end, cache reuse and reversible option changes passed **11/11 targeted
   tests** (two new tests and nine existing workflow tests). The complete suite
   will run again after the remaining integration changes.
+- This checkpoint adds three contextual fewshot cases and a 64-line guide,
+  with explicit mixed-image regions and limits on static-image claims. All
+  four original PNG files are unchanged. **3/3 targeted tests** passed for
+  image/region references, guide links and the illustrated bar geometry.
 
 ### Current work
 
@@ -31,10 +35,7 @@ an interrupted session does not lose completed work.
    has separate sampling, timestamps and output publication. Retain actual
    downloaded-clip timestamps and distinguish them from a requested source
    interval; bound frame output and protect previous observations.
-2. Clarify the public Good/Bad catalog. Existing stills need contextual case
-   links, region labels and limits on temporal/quantitative claims. Preserve
-   all four original image files and avoid universal taste rules.
-3. Recheck cross-command artifact compatibility, run the relevant regressions
+2. Recheck cross-command artifact compatibility, run the relevant regressions
    and then the complete suite, and update the same PR with verified changes.
 
 The voice review also identified a separate potential extension: explicitly

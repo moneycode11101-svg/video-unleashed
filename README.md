@@ -221,13 +221,13 @@ Research packets preserve search responses and explicitly requested page bodies 
 
 ## Visual taste is learned from context, not a wall of rules
 
-A screenshot alone is ambiguous. The [few-shot catalog](skill/references/fewshots/catalog.json) pairs each image with its spoken line, situation, tags and rationale — including failure cases.
+A screenshot alone is ambiguous. The [few-shot catalog](skill/references/fewshots/catalog.json) links each image to its situation, intended lesson and limits. The [case guide](skill/references/fewshots/GUIDE.md) describes a focus contrast, a quantitative layout reference and a texture diagnostic, including when their lessons do not transfer. The stills are illustrative references; their numeric annotations are not benchmark results or temporal measurements.
 
 | GOOD · one visual idea | BAD · competing panels |
 | :---: | :---: |
 | ![Good editorial hook](skill/references/fewshots/good_boxless_subs.png) | ![Bad cluttered dashboard](skill/references/fewshots/bad_saas_slop.png) |
-| **GOOD · an immediate comparison** | **BAD · unstable grain** |
-| ![Good editorial comparison](skill/references/fewshots/good_editorial_bars.png) | ![Bad frame shimmer](skill/references/fewshots/bad_shimmer_boil.png) |
+| **LAYOUT REFERENCE · bars and pictograms** | **DIAGNOSTIC · labeled GOOD / BAD regions** |
+| ![Illustrative bars and pictograms](skill/references/fewshots/good_editorial_bars.png) | ![Static texture diagnostic with distinct good and bad regions](skill/references/fewshots/bad_shimmer_boil.png) |
 
 The agent retrieves examples relevant to the current beat, understands the trade-offs, and directs the scene. Technical QA complements — but does not replace — visual judgment.
 

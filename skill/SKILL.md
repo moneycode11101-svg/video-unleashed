@@ -22,4 +22,4 @@ description: Research, measure, create, review and benchmark videos from scripts
 - `vf render --project job/project.json --out job/out` · add `--presets-dir presets/cpp --trust-preset NAME=SHA` for reviewed code
 - `vf frames --project job/project.json --frames 0,30,89 --out job/inspect` · add `--roi X,Y,W,H` or `--scale FACTOR`
 - `vf inspect job/out/final.mp4 --out job/review-01 --levels` · `vf qa --video job/out/final.mp4 --project job/project.json --out job/out/qa`
-- [Good/Bad examples](references/fewshots/catalog.json) · [evals.json](evals/evals.json) · [grade_run.ts](scripts/grade_run.ts) · [benchmark.ts](scripts/benchmark.ts)
+- [Good/Bad cases](references/fewshots/catalog.json) · [case guide](references/fewshots/GUIDE.md) · [evals.json](evals/evals.json) · [grade_run.ts](scripts/grade_run.ts) · [benchmark.ts](scripts/benchmark.ts)

@@ -221,13 +221,13 @@ printf 'start\ttype\tsrc\tproject\n0\tvideo\tmotion.mp4\t{"bg_mode":"editorial"}
 
 ## 시각적 판단은 규칙의 벽이 아니라 맥락에서 배운다
 
-스크린샷 하나만으로는 연출 의도를 알기 어렵습니다. [Few-shot 카탈로그](skill/references/fewshots/catalog.json)는 좋은 사례뿐 아니라 실패 사례까지 이미지와 함께 내레이션, 상황, 태그, 연출 근거를 기록합니다.
+스크린샷 하나만으로는 연출 의도를 알기 어렵습니다. [Few-shot 카탈로그](skill/references/fewshots/catalog.json)는 이미지마다 상황·참고할 판단·해석의 한계를 연결합니다. [사례 안내](skill/references/fewshots/GUIDE.md)는 초점 대비, 정량 정보의 배치, 질감 진단이라는 세 경우와 각 판단이 적용되지 않는 조건을 설명합니다. 정지 그림에 적힌 수치는 설명용 표기이며, 벤치마크 결과나 실제 시간축 측정값이 아닙니다.
 
 | GOOD · 하나의 시각적 메시지 | BAD · 시선을 분산시키는 패널 |
 | :---: | :---: |
 | ![좋은 에디토리얼 오프닝](skill/references/fewshots/good_boxless_subs.png) | ![복잡한 대시보드 스타일](skill/references/fewshots/bad_saas_slop.png) |
-| **GOOD · 한눈에 이해되는 비교** | **BAD · 불안정한 그레인** |
-| ![좋은 비교 연출](skill/references/fewshots/good_editorial_bars.png) | ![프레임 간 깜빡임](skill/references/fewshots/bad_shimmer_boil.png) |
+| **배치 참고 · 막대와 픽토그램** | **진단용 그림 · GOOD / BAD 영역 구분** |
+| ![설명용 막대와 픽토그램 배치](skill/references/fewshots/good_editorial_bars.png) | ![좋은 영역과 나쁜 영역을 함께 표시한 정지 질감 진단 그림](skill/references/fewshots/bad_shimmer_boil.png) |
 
 에이전트는 현재 장면과 관련된 사례를 찾아 장단점을 이해하고 연출을 결정합니다. 기술적 QA는 시각적 판단을 보완하는 도구이지, 이를 대체하지는 않습니다.
 
