@@ -1,5 +1,34 @@
 # Video toolkit integration work log
 
+## Model Liberation audit — 2026-12-15, Asia/Seoul
+
+PR #1 was merged after the user's explicit approval. This pass starts from
+`e8b15bd` on `codex/model-liberation-loop`; the earlier publication block below
+is historical. The user now requests a deeper audit of the original premise
+and implementation of remaining optimizations, with frequent remote commits.
+
+The implementation target is a capable model's external create/observe/revise
+loop. The repository cannot verify a model's private internal architecture or
+attribute creative ability to an unobserved recursive mechanism.
+
+In progress, not yet validated:
+
+- Reuse source hashes within one planning operation instead of rereading
+  unchanged narration repeatedly; preserve source-change detection.
+- Invalidate native preview shots only for background/grain inputs they use,
+  including inherited hold-shot dependencies.
+- Separate context-dependent motion/audio review from unconditional technical
+  failures in generic QA, while retaining explicit task expectations.
+- Compare evaluation results only on compatible paired runs; retain descriptive
+  summaries when task/model/effort/geometry evidence is missing or mismatched.
+- Record measured improvements, remaining architecture limits and unsupported
+  creative-quality claims in a focused audit report, outside the core skill.
+
+Root owns checkpoints and publication. Parallel reviewers own disjoint plan,
+native cache and QA changes. Check the current remote head and this worktree
+before resuming; another session may update `main`. No performance or quality
+uplift is claimed by this initial recovery checkpoint.
+
 ## Resume point — 2026-12-15, Asia/Seoul
 
 The active integration branch is `codex/video-toolkit-integration` and its
