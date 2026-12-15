@@ -11,10 +11,18 @@ The implementation target is a capable model's external create/observe/revise
 loop. The repository cannot verify a model's private internal architecture or
 attribute creative ability to an unobserved recursive mechanism.
 
+Completed in this pass:
+
+- Planning now reads each narration payload once per operation, with source
+  identity/version checks and a final consistency check. The targeted suite
+  passed **15/15**, including four new mutation/read-reuse tests. An untimed
+  300-second PCM fixture reduced voice reads from 115,200,264 to 28,800,132 bytes
+  and produced the identical project JSON hash. This is measured I/O reduction,
+  not a claimed overall video speedup; paired wall-time measurement is pending.
+- `4487108` saved the initial scope and recovery checkpoint remotely.
+
 In progress, not yet validated:
 
-- Reuse source hashes within one planning operation instead of rereading
-  unchanged narration repeatedly; preserve source-change detection.
 - Invalidate native preview shots only for background/grain inputs they use,
   including inherited hold-shot dependencies.
 - Separate context-dependent motion/audio review from unconditional technical

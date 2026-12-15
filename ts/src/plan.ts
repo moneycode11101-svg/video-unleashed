@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -66,16 +67,42 @@ export function readJson(path: string) {
   }
 }
 
-function digest(path: string) {
-  const file = openSync(path, 'r')
-  const hash = createHash('sha256')
-  const buf = Buffer.allocUnsafe(128 * 1024)
-  try {
-    for (let n; (n = readSync(file, buf, 0, buf.length, null)) > 0;) hash.update(buf.subarray(0, n))
-    return hash.digest('hex')
-  } finally {
-    closeSync(file)
+function sourceSnapshot() {
+  const files = new Map<string, { version: BigIntStats, hash?: string }>()
+  const same = (a: BigIntStats, b: BigIntStats) => b.isFile() &&
+    a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
+  const changed = (path: string) => new Error(basename(path) + ':1: source changed while planning; retry the command')
+  function observe(path: string) {
+    path = resolve(path)
+    const current = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    const known = files.get(path)
+    if (!current?.isFile() || known && !same(known.version, current)) throw changed(path)
+    const entry = known ?? { version: current }
+    files.set(path, entry)
+    return entry
   }
+  function digest(path: string) {
+    const entry = observe(path)
+    if (entry.hash !== undefined) return entry.hash
+    const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const hash = createHash('sha256'), buf = Buffer.allocUnsafe(128 * 1024)
+    try {
+      if (!same(entry.version, fstatSync(file, { bigint: true }))) throw changed(path)
+      let size = 0
+      for (let n; (n = readSync(file, buf, 0, buf.length, null)) > 0;) {
+        size += n
+        if (BigInt(size) > entry.version.size) throw changed(path)
+        hash.update(buf.subarray(0, n))
+      }
+      if (BigInt(size) !== entry.version.size || !same(entry.version, fstatSync(file, { bigint: true }))) throw changed(path)
+      observe(path)
+      return entry.hash = hash.digest('hex')
+    } finally {
+      closeSync(file)
+    }
+  }
+  // One invocation owns this snapshot; subsequent edits always hash fresh bytes.
+  return { observe, digest, verify: () => { for (const path of files.keys()) observe(path) } }
 }
 
 function obj(value: unknown, where: string): Obj {
@@ -133,9 +160,14 @@ function wavDuration(path: string) {
   }
 }
 
-function checkVoice(root: string, script?: string): string | null {
+function checkVoice(root: string, script: string | undefined, sources: ReturnType<typeof sourceSnapshot>): string | null {
   const stampName = '.vf-voice.json'
-  const stamp = lstatSync(jobPath(root, stampName), {throwIfNoEntry: false}) ? obj(readJson(fileAt(root, stampName, stampName)), stampName) : null
+  const stampPath = jobPath(root, stampName)
+  let stamp: Obj | null = null
+  if (lstatSync(stampPath, {throwIfNoEntry: false})) {
+    sources.observe(stampPath)
+    stamp = obj(readJson(fileAt(root, stampName, stampName)), stampName)
+  }
   let bound: string | undefined
   if (stamp) {
     if (stamp.schema !== 'vf-voice@1' || typeof stamp.script !== 'string' || !stamp.script) throw new Error(stampName + ': invalid voice binding')
@@ -148,7 +180,7 @@ function checkVoice(root: string, script?: string): string | null {
     }
     bound = fileAt(root, name, 'script:1')
     for (const key of ['voice.wav', 'lines.json', 'words.json']) {
-      if (digest(fileAt(root, key, key + ':1')) !== stamp.hashes?.[key]) throw new Error(key + ':1: speech artifact changed; regenerate speech')
+      if (sources.digest(fileAt(root, key, key + ':1')) !== stamp.hashes?.[key]) throw new Error(key + ':1: speech artifact changed; regenerate speech')
     }
   }
   const fallback = jobPath(root, 'script.txt')
@@ -156,7 +188,7 @@ function checkVoice(root: string, script?: string): string | null {
   if (!path) return null
   function scriptDigest(file: string) {
     if (!/\.(txt|md|tsv)$/i.test(file) || !lstatSync(file).isFile()) throw new Error('script:1: expected a local text file')
-    return digest(file)
+    return sources.digest(file)
   }
   const hash = scriptDigest(path)
   if (stamp && (stamp.script_sha256 !== hash || script && scriptDigest(localPath(script)) !== hash))
@@ -238,7 +270,7 @@ export function validGeometry(w: number, h: number, fps: number) {
   return [w,h].every(x => Number.isInteger(x) && x >= 16 && x <= 16384 && x % 2 === 0) && w * h <= 67108864 && fps > 0 && fps <= 240
 }
 
-export function validateProject(project: Obj, projectDir: string, script?: string): Obj {
+function checkProject(project: Obj, projectDir: string, script: string | undefined, sources: ReturnType<typeof sourceSnapshot>): Obj {
   const root = localPath(projectDir)
   if ((project.schema ?? 'vf-project@1') !== 'vf-project@1') throw new Error('project.json:1: invalid schema')
   const fps = project.fps ?? (project.bg_mode === 'paper' ? 60 : 30)
@@ -265,6 +297,7 @@ export function validateProject(project: Obj, projectDir: string, script?: strin
     previous = b
   }
   const voice = voicePath(root, project)
+  if (voice) sources.observe(voice)
   const duration = voice ? wavDuration(voice) : previous
   if (Math.abs(previous - duration) > .5 / fps + .000001)
     throw new Error(where + ': final end ' + previous + ' differs from voice duration ' + duration)
@@ -275,15 +308,24 @@ export function validateProject(project: Obj, projectDir: string, script?: strin
   for (const key of ['lines','words']) {
     const source = project[key + '_json']
     if (source !== undefined) {
-      const data = readJson(fileAt(root, source, key + ':1'))
+      const file = fileAt(root, source, key + ':1')
+      sources.observe(file)
+      const data = readJson(file)
       checkTimings(Array.isArray(data) ? data : data?.[key], source, maximum)
     } else if (project[key] !== undefined) checkTimings(project[key], key, maximum)
   }
   for (const [source, hash] of Object.entries(obj(project.source_hashes ?? {}, 'source_hashes')))
-    if (digest(fileAt(root, source, source + ':1')) !== hash) throw new Error(source + ':1: stale input hash; regenerate project')
-  const bound = checkVoice(root, script)
+    if (sources.digest(fileAt(root, source, source + ':1')) !== hash) throw new Error(source + ':1: stale input hash; regenerate project')
+  const bound = checkVoice(root, script, sources)
   if (bound && project.script_sha256 && project.script_sha256 !== bound) throw new Error('script:1: stale script binding')
   return project
+}
+
+export function validateProject(project: Obj, projectDir: string, script?: string): Obj {
+  const sources = sourceSnapshot()
+  const result = checkProject(project, projectDir, script, sources)
+  sources.verify()
+  return result
 }
 
 function rows(text: string) {
@@ -397,6 +439,8 @@ export function compilePlan(source: string, options: PlanOptions = {}): Obj {
   const file = tablePath(source)
   const root = dirname(file), name = basename(file)
   fileAt(root, name, name + ':1')
+  const sources = sourceSnapshot()
+  sources.observe(file)
   const records = rows(readText(file))
   const headers = records.shift()!.fields.map(s => s.trim())
   if (!headers.includes('start') || new Set(headers).size !== headers.length)
@@ -424,23 +468,25 @@ export function compilePlan(source: string, options: PlanOptions = {}): Obj {
     const choice = options[key as 'width'|'height'|'fps'] ?? project[key] ?? fallback
     project[key] = asNumber(choice, name + ':1: ' + key)
   }
-  const hashes: Record<string, string> = { [name]: digest(file) }
+  const hashes: Record<string, string> = { [name]: sources.digest(file) }
   for (const [key, standard] of Object.entries({voice_wav:'voice.wav',words_json:'words.json',lines_json:'lines.json'})) {
     if (!(key in project) && !(key.replace('_json', '') in project) && lstatSync(jobPath(root, standard), {throwIfNoEntry: false})) project[key] = standard
     if (project[key] === undefined || key === 'voice_wav' && project[key] === null) continue
     const filename = typeof project[key] === 'string' ? project[key] : project[key]?.src
-    hashes[filename] = digest(fileAt(root, filename, key + ':1'))
+    hashes[filename] = sources.digest(fileAt(root, filename, key + ':1'))
   }
   const last = shots.at(-1)!
   if (last.end === undefined) {
     const voice = voicePath(root, project)
     if (!voice) throw new Error(name + ':' + last._row + ': final end or voice.wav is required')
+    sources.observe(voice)
     last.end = wavDuration(voice)
   }
   project.source_hashes = hashes
-  project.script_sha256 = checkVoice(root, options.script)
+  project.script_sha256 = checkVoice(root, options.script, sources)
   const previous = localPath(options.previous ?? join(root, 'project.json'))
   if (!options.rebind && lstatSync(previous, {throwIfNoEntry: false})) {
+    sources.observe(previous)
     const prior = readJson(previous)
     const priorHashes = prior.source_hashes ?? {}
     const changed = new Set([...Object.keys(hashes), ...Object.keys(priorHashes)])
@@ -448,7 +494,9 @@ export function compilePlan(source: string, options: PlanOptions = {}): Obj {
       !key.toLowerCase().endsWith('.tsv') && priorHashes[key] !== hashes[key]))
       throw new Error(name + ':2: script or voice artifacts changed; review shot timings then --rebind')
   }
-  return validateProject(project, root, options.script)
+  const result = checkProject(project, root, options.script, sources)
+  sources.verify()
+  return result
 }
 
 export function toTsv(project: Obj, out: string) {
