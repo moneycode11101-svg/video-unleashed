@@ -184,12 +184,12 @@ async function tileFallback(tiles: Tile[], out: string, dir: string, cols: numbe
     '-frames:v', '1', '-q:v', '2', '-update', '1', out])
 }
 
-export async function contactSheet(tiles: Tile[], output: string) {
+export async function contactSheet(tiles: Tile[], output: string, options: { native?: boolean } = {}) {
   if (!tiles.length || tiles.length > 200) throw new Error('Sheet requires 1..200 entries')
   if (!/^\.jpe?g$/i.test(extname(output))) throw new Error('Expected a JPEG sheet path')
   const out = resolve(output)
   await mkdir(dirname(out), { recursive: true })
-  const core = resolveCore()
+  const core = options.native === false ? undefined : resolveCore()
   const cols = Math.min(4, tiles.length)
   await temporary(async dir => {
     const rendered = join(dir, 'sheet.jpg')

@@ -15,7 +15,7 @@ test('Node package exposes the executable without runtime or build dependencies'
   }
   accessSync(vf, constants.X_OK)
   const { stdout, stderr } = run(vf, ['--help'])
-  for (const name of ['research', 'scout', 'library', 'analyze', 'tts', 'transcribe', 'cutout', 'plan', 'sim', 'twin', 'register-preset', 'render', 'frames', 'qa', 'sheet']) {
+  for (const name of ['doctor', 'inspect', 'research', 'scout', 'library', 'analyze', 'tts', 'transcribe', 'cutout', 'plan', 'sim', 'twin', 'register-preset', 'render', 'frames', 'qa', 'sheet']) {
     assert.ok((stdout + stderr).includes(name), name)
   }
 })

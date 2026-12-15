@@ -196,9 +196,14 @@ export async function publicFetch(input: string | URL, init: Options = {}): Prom
     const cleanHeaders = new Headers(response.headers)
     for (const key of ['content-encoding', 'transfer-encoding', 'set-cookie', 'content-length']) cleanHeaders.delete(key)
     cleanHeaders.set('content-length', String(bytes))
-    return new Response(response.body ? Buffer.concat(data, bytes) : null, {
+    const result = new Response(response.body ? Buffer.concat(data, bytes) : null, {
       status: response.status, statusText: response.statusText, headers: cleanHeaders
     })
+    Object.defineProperties(result, {
+      url: { value: url.href },
+      redirected: { value: hop > 0 }
+    })
+    return result
   }
   throw new Error('Too many redirects')
 }

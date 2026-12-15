@@ -1,0 +1,79 @@
+# Video toolkit integration work log
+
+## Resume point — 2026-12-15, Asia/Seoul
+
+The active integration branch is `codex/video-toolkit-integration` and its
+review is [PR #1](https://github.com/moneycode11101-svg/video-unleashed/pull/1).
+The user requested continued integration and frequent remote checkpoints so
+an interrupted session does not lose completed work.
+
+### Saved and verified
+
+- `be56b3c`: public source read/collect, local media inspection, optional audio
+  levels, capability checks and shared legacy entry points are implemented.
+- The integration retains the existing `vf` CLI, `project.json`, native core,
+  optional adapters, zero npm dependencies and five core skill lines.
+- The complete Node test run at that revision passed **104/104**, with no
+  skipped tests. Real FFmpeg fixtures exercise video/audio behavior; network
+  providers are tested with offline responses.
+- On resume, remote `main` was still `bfc0749` and the PR head was `be56b3c`.
+  The PR was open and mergeable. The working tree started clean.
+- `a501c28`: pushed the resume checkpoint and recovery instructions.
+- `78170ae` preserves explicit TTS gaps and makes internal pause
+  compaction opt-in with `--compact-pauses`. Exact PCM, word/line timings,
+  plan end, cache reuse and reversible option changes passed **11/11 targeted
+  tests** (two new tests and nine existing workflow tests).
+- `4359899` adds three contextual fewshot cases and a 64-line guide,
+  with explicit mixed-image regions and limits on static-image claims. All
+  four original PNG files are unchanged. **3/3 targeted tests** passed for
+  image/region references, guide links and the illustrated bar geometry.
+- `bdc6c31` routes YouTube frame observation through the same inspector
+  as local media, retains the older flat artifact names, bounds sampling and
+  protects existing packets. The source request and actual downloaded-clip
+  timestamps are separated. **24/24 related tests** passed, including four new
+  YouTube integration tests; doctor coverage also checks caption-only versus
+  frame-observation prerequisites.
+- Final verification on **2026-12-15 11:13 KST** passed **115/115 Node tests**,
+  with zero failures or skipped tests, in about 18.7 seconds. `git diff --check`
+  passed. The refreshed upstream `main` was still `bfc0749`. The original
+  four fewshot PNG files remain byte-identical to `be56b3c`.
+
+### Current status
+
+The selected implementation pass is complete: shared local/YouTube
+observation, explicit TTS pause control and contextual fewshot cases are
+verified. PR #1 is the publication and integration record; check its current
+state and the remote branch before starting further work. Preserve the
+individual checkpoint commits when integrating this branch.
+
+The initial attempt to merge PR #1 into `main` was blocked by automatic
+approval review because explicit authorization for that publication step
+was not present. That attempt did not change `main`. All code and validation
+remain saved on the remote integration branch. Before retrying publication,
+check the user's current approval and the live PR state; do not bypass the
+review through another write path.
+
+The voice review also identified a separate potential extension: explicitly
+replacing TTS timing with ASR inside the same job. The existing voice binding
+correctly rejects a silent metadata replacement. This checkpoint fixes pause
+control only and does not weaken that binding or add an implicit ASR pass.
+
+### Checkpoint practice
+
+Commit and push each small completed unit. During longer units, keep an
+explicitly described checkpoint about every 5–10 minutes rather than waiting
+for the whole task. Record the latest verification and remaining work here.
+Do not describe a work-in-progress checkpoint as a validated result.
+
+### Recover after interruption
+
+Fetch the integration branch, inspect its latest commit and this log, and
+check `git status` before editing. Preserve any uncommitted work. Compare
+with current `origin/main` because another session may update the project.
+Continue only work not already recorded as complete above. The normal
+regression command is `npm test`; FFmpeg and ffprobe
+must be available. If the host has no writable default temporary directory,
+set `TMPDIR` to an existing writable directory for the test run.
+
+Public repository changes must follow `AGENTS.md`. Keep private media,
+account configuration and local machine paths out of this repository.

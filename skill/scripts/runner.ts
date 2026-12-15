@@ -1,33 +1,12 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs, parseEnv } from 'node:util'
 
-export const mediaKeys = ['GOOGLE_API_KEY', 'GOOGLE_CSE_ID', 'PIXABAY_KEY', 'KLIPY_KEY', 'FREESOUND_KEY']
-
-export function localPath(path: string) {
-  if (!path.trim()) throw new Error('Expected a local path')
-  return resolve(path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
-}
-
-export function which(name: string) {
-  const options = name.includes('/') ? [localPath(name)] :
-    (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(dir => resolve(dir, name))
-  for (const path of options) {
-    try {
-      accessSync(path, constants.X_OK)
-      if (statSync(path).isFile()) return path
-    } catch {}
-  }
-}
-
-export function appBinary() {
-  return process.env.CODEX_BIN ? which(process.env.CODEX_BIN) :
-    which('codex') ?? which('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex')
-}
+import { appBinary, localPath, mediaKeys } from '../../ts/src/environment.ts'
+export { appBinary, localPath, mediaKeys, which } from '../../ts/src/environment.ts'
 
 export function writeResult(path: string, data: string | object) {
   const file = localPath(path)
