@@ -106,6 +106,8 @@ The default is at most 96 frames. A longer interval automatically reduces sampli
 
 ### Continue with the existing engine
 
+`vf tts --gap 1` inserts one second of silence between synthesized line blocks. Internal pauses are preserved by default; `--compact-pauses` explicitly shortens long pauses inside a line while retaining the requested inter-line gap. Both modes reuse the uncompressed speech cache. Changing the generated timing requires reviewing the shot timings and using the existing `vf plan --rebind` path for an already compiled project.
+
 ```bash
 ./bin/vf tts job/script.txt --engine local --out job
 ./bin/vf plan job

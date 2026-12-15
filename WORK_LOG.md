@@ -18,6 +18,12 @@ an interrupted session does not lose completed work.
   providers are tested with offline responses.
 - On resume, remote `main` was still `bfc0749` and the PR head was `be56b3c`.
   The PR was open and mergeable. The working tree started clean.
+- `a501c28`: pushed the resume checkpoint and recovery instructions.
+- This checkpoint preserves explicit TTS gaps and makes internal pause
+  compaction opt-in with `--compact-pauses`. Exact PCM, word/line timings,
+  plan end, cache reuse and reversible option changes passed **11/11 targeted
+  tests** (two new tests and nine existing workflow tests). The complete suite
+  will run again after the remaining integration changes.
 
 ### Current work
 
@@ -30,6 +36,11 @@ an interrupted session does not lose completed work.
    all four original image files and avoid universal taste rules.
 3. Recheck cross-command artifact compatibility, run the relevant regressions
    and then the complete suite, and update the same PR with verified changes.
+
+The voice review also identified a separate potential extension: explicitly
+replacing TTS timing with ASR inside the same job. The existing voice binding
+correctly rejects a silent metadata replacement. This checkpoint fixes pause
+control only and does not weaken that binding or add an implicit ASR pass.
 
 ### Checkpoint practice
 
