@@ -29,6 +29,12 @@ Completed in this pass:
   descriptive summaries with explicit exclusions from deltas. Five new tests
   and the existing harness tests passed **12/12**; a mixed-task sign reversal
   and a missing-metric bias were reproduced before the fix.
+- `e6d4045` saved paired aggregation and the reproducible planning benchmark.
+- Global `subtitles:false` now supplies the default consistently in simulation
+  and native rendering; a shot can explicitly reenable captions. Timed cue
+  arrays and headline/title text retain their roles. **16/16 targeted Node
+  tests** and the native **vf-frames** suite passed, including actual RGB
+  comparisons of disabled/reenabled captions and retained titles.
 
 In progress, not yet validated:
 
@@ -36,8 +42,6 @@ In progress, not yet validated:
   including inherited hold-shot dependencies.
 - Separate context-dependent motion/audio review from unconditional technical
   failures in generic QA, while retaining explicit task expectations.
-- Honor the project subtitle default with explicit per-shot overrides in both
-  simulation and rendering.
 - Bind QA evidence to source bytes rather than file modification times.
 - Record measured improvements, remaining architecture limits and unsupported
   creative-quality claims in a focused audit report, outside the core skill.

@@ -277,6 +277,71 @@ void selected_workers(const std::string& exe, const fs::path& base) {
     solid(result.images[0], {18, 52, 86});
 }
 
+void subtitle_defaults(const std::string& exe, const fs::path& base) {
+    const auto project = base / "project.json";
+    auto spec = json::parse(R"({
+      "width":426,"height":240,"fps":12,"grain_alpha":0,
+      "shots":[
+        {"type":"bg","bg":"#123456","start":0,"end":1,"narration":"NARRATION"},
+        {"type":"blank_center","bg":"#123456","start":1,"end":2,"text":"CENTER"},
+        {"type":"head","bg":"#123456","start":2,"end":3,"text":"KEEP TITLE","narration":"TITLE CAPTION"}
+      ]
+    })");
+    auto render = [&](const json& value, const std::string& name, const std::string& frames = "6,18,30") {
+        write_json(project, value);
+        return extract(exe, project, base / name, frames, {"--workers", "1"});
+    };
+    const auto enabled = render(spec, "default");
+    auto disabled = spec;
+    disabled["subtitles"] = false;
+    const auto global_off = render(disabled, "global-off");
+    auto per_shot = spec;
+    for (auto& shot : per_shot["shots"]) shot["subtitles"] = false;
+    const auto shot_off = render(per_shot, "shot-off");
+    for (size_t i = 0; i < global_off.images.size(); ++i) {
+        check(global_off.images[i].rgb == shot_off.images[i].rgb,
+              "Project subtitles:false differs from explicit shot opt-outs");
+        check(global_off.images[i].rgb != enabled.images[i].rgb,
+              "Project subtitles:false left a narration, center or headline caption visible");
+    }
+    solid(global_off.images[0], {18, 52, 86});
+    solid(global_off.images[1], {18, 52, 86});
+    auto titleless = disabled;
+    titleless["shots"][2]["text"] = "";
+    check(global_off.images[2].rgb != render(titleless, "titleless", "30").images[0].rgb,
+          "Disabling captions also removed the headline title");
+
+    auto override = disabled;
+    override["shots"][0]["subtitles"] = true;
+    const auto reenabled = render(override, "reenabled");
+    check(reenabled.images[0].rgb == enabled.images[0].rgb, "Shot subtitles:true did not override the project default");
+    for (size_t i = 1; i < global_off.images.size(); ++i)
+        check(reenabled.images[i].rgb == global_off.images[i].rgb, "One shot override enabled unrelated captions");
+    override["shots"][0]["caption"] = false;
+    check(render(override, "caption-off", "6").images[0].rgb == global_off.images[0].rgb,
+          "An explicit caption:false was ignored");
+
+    const auto cues = json::parse(R"([
+      {"start":0,"end":1,"text":"TIMED CUE"},
+      {"start":1,"end":2,"text":"OTHER CUE"},
+      {"start":2,"end":3,"text":"TITLE CUE"}
+    ])");
+    auto array = spec;
+    array["subtitles"] = cues;
+    auto lines = spec;
+    lines["lines"] = cues;
+    const auto array_cues = render(array, "array-cues"), line_cues = render(lines, "line-cues");
+    for (size_t i = 0; i < array_cues.images.size(); ++i)
+        check(array_cues.images[i].rgb == line_cues.images[i].rgb, "The subtitles array stopped supplying timed cues");
+    check(array_cues.images[0].rgb != enabled.images[0].rgb, "Timed cues fell through to narration");
+    lines["subtitles"] = false;
+    lines["shots"][0]["subtitles"] = true;
+    const auto timed_override = render(lines, "timed-override");
+    check(timed_override.images[0].rgb == array_cues.images[0].rgb, "Shot override lost the timed caption source");
+    for (size_t i = 1; i < global_off.images.size(); ++i)
+        check(timed_override.images[i].rgb == global_off.images[i].rgb, "Disabled timed captions remained visible");
+}
+
 void preset_trust(const std::string& exe, const fs::path& repo, const fs::path& base) {
     const auto registry = repo / "presets" / "cpp";
     const auto digest = sha256_file(registry / "headline_x" / "part.cpp");
@@ -315,9 +380,10 @@ int main(int argc, char** argv) {
         video_roi_and_scale(exe, base / "video");
         unused_plates(exe, base / "plates");
         selected_workers(exe, base / "workers");
+        subtitle_defaults(exe, base / "subtitles");
         preset_trust(exe, repo, base / "preset");
         std::cout << "Frame extraction regressions passed: RGB/alpha, ordering, hashes, immutable publication, "
-                     "ROI/scale, sparse video, unused plates, worker limits, preset trust, rejection\n";
+                     "ROI/scale, sparse video, unused plates, worker limits, subtitle defaults, preset trust, rejection\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Frame extraction regression: " << error.what() << '\n';
