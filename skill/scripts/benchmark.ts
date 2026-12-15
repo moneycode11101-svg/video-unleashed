@@ -38,6 +38,7 @@ function record(root: string, task: string, configuration: string, run: string) 
   if (!Number.isFinite(summary?.pass_rate) || summary.pass_rate < 0 || summary.pass_rate > 1)
     throw new Error('Invalid pass_rate in ' + join(task, configuration, run))
   return {
+    pair_key: task + '/' + run,
     eval_id: grading.eval_id ?? identifier(task.slice(5)),
     eval_name: grading.eval_name ?? task,
     grading_scope: grading.grading_scope ?? null, expected_geometry: grading.expected_geometry ?? null,
@@ -59,13 +60,69 @@ function record(root: string, task: string, configuration: string, run: string) 
 type Summary = { runs: number } & Record<Metric, ReturnType<typeof stats>>
 type Delta = { comparison: string } & Record<Metric, string | null>
 type Metadata = { skill_name: string, timestamp: string, evals_run: (number | string)[], configurations: string[] }
+type Run = ReturnType<typeof record>
+type Pair = { key: string; eval_id: number | string; differences: Record<Metric, number | null> }
+type Comparison = {
+  configurations: string[]; status: 'compatible_pairs' | 'no_compatible_pairs'
+  pairs: Pair[]; excluded: { key: string; reasons: string[] }[]
+  metrics: Record<Metric, ReturnType<typeof stats>>
+}
 
-function markdown(meta: Metadata, summary: Record<string, Summary>, delta?: Delta) {
+function compatibility(left: Run, right: Run) {
+  const reasons: string[] = []
+  const named = (value: unknown) => typeof value === 'string' && value.trim() && value !== 'default'
+  if (left.eval_id !== right.eval_id || left.eval_name !== right.eval_name) reasons.push('different task identity')
+  for (const key of ['model', 'effort'] as const) {
+    if (!named(left[key]) || !named(right[key])) reasons.push('missing or unresolved ' + key)
+    else if (left[key] !== right[key]) reasons.push('different ' + key)
+  }
+  if (left.grading_scope !== 'technical' || right.grading_scope !== 'technical')
+    reasons.push('missing or different technical grading scope')
+  const geometry = (run: Run) => {
+    const values = ['width', 'height', 'fps'].map(key => run.expected_geometry?.[key])
+    return values.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0) ? values.join('/') : null
+  }
+  const a = geometry(left), b = geometry(right)
+  if (!a || !b) reasons.push('missing expected geometry')
+  else if (a !== b) reasons.push('different expected geometry')
+  const checks = (run: Run) => {
+    const names = Array.isArray(run.expectations) ? run.expectations.map(item => item?.text) : []
+    return names.length && names.every(name => typeof name === 'string' && name.trim()) &&
+      new Set(names).size === names.length && names.length === run.result.total
+      ? JSON.stringify(names.sort()) : null
+  }
+  const ca = checks(left), cb = checks(right)
+  if (!ca || !cb) reasons.push('missing or inconsistent technical checks')
+  else if (ca !== cb) reasons.push('different technical checks')
+  return reasons
+}
+
+function comparePairs(left: Run[], right: Run[], configurations: string[]): Comparison {
+  const a = new Map(left.map(run => [run.pair_key, run]))
+  const b = new Map(right.map(run => [run.pair_key, run]))
+  const pairs: Pair[] = [], excluded: Comparison['excluded'] = []
+  for (const key of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+    const l = a.get(key), r = b.get(key)
+    const reasons = !l || !r ? ['unpaired: missing ' + configurations[l ? 1 : 0] + ' run'] : compatibility(l, r)
+    if (reasons.length) { excluded.push({ key, reasons }); continue }
+    const differences = {} as Pair['differences']
+    for (const metric of metrics) {
+      const x = l!.result[metric], y = r!.result[metric]
+      differences[metric] = x === null || y === null ? null : x - y
+    }
+    pairs.push({ key, eval_id: l!.eval_id, differences })
+  }
+  const measured = {} as Comparison['metrics']
+  for (const metric of metrics) measured[metric] = stats(pairs.map(pair => pair.differences[metric]))
+  return { configurations, status: pairs.length ? 'compatible_pairs' : 'no_compatible_pairs', pairs, excluded, metrics: measured }
+}
+
+function markdown(meta: Metadata, summary: Record<string, Summary>, delta: Delta | undefined, comparison: Comparison | undefined, notes: string[]) {
   const escape = (s: string) => s.replace(/[|\r\n\x60]/g, ' ')
   const lines = [
     '# Benchmark — ' + escape(meta.skill_name), '',
     meta.timestamp + ' · Evals ' + escape(meta.evals_run.join(', ')) + ' · Mean ± sample SD', '',
-    'Pass rate summarizes technical checks. Editorial judgment is recorded separately.', '',
+    'Configuration rows are descriptive. Pass rate summarizes technical checks; editorial judgment is separate.', '',
     '| Configuration | Runs | Pass rate | Time (s) | Tokens | Max shimmer (%) |',
     '| :--- | ---: | ---: | ---: | ---: | ---: |'
   ]
@@ -81,14 +138,22 @@ function markdown(meta: Metadata, summary: Record<string, Summary>, delta?: Delt
     }
     lines.push('| ' + cells.join(' | ') + ' |')
   }
-  if (delta) {
-    const cells = ['Δ (\x60' + escape(delta.comparison) + '\x60)', '—']
-    for (const [metric, digits] of columns) {
-      const n = delta[metric]
-      cells.push(n === null ? '—' : metric === 'pass_rate' ? signed(Number(n) * 100, digits) + ' pp' : signed(Number(n), digits))
+  if (delta && comparison) {
+    lines.push('', '## Paired differences', '', '\x60' + escape(delta.comparison) + '\x60 · ' +
+      comparison.pairs.length + ' compatible pairs; ' + comparison.excluded.length + ' excluded keys.', '',
+      '| Metric | Paired n | Mean difference | Sample SD |', '| --- | ---: | ---: | ---: |')
+    for (const metric of metrics) {
+      const entry = comparison.metrics[metric], n = delta[metric]
+      const digits = metric === 'pass_rate' ? 1 : metric === 'tokens' || metric === 'total_tool_calls' ? 0 : 3
+      const multiplier = metric === 'pass_rate' ? 100 : 1, unit = metric === 'pass_rate' ? ' pp' : ''
+      lines.push('| ' + metric + ' | ' + entry.count + ' | ' +
+        (n === null ? '—' : signed(Number(n) * multiplier, digits) + unit) + ' | ' +
+        (entry.stddev === null ? '—' : (entry.stddev * multiplier).toFixed(digits) + unit) + ' |')
     }
-    lines.push('| ' + cells.join(' | ') + ' |')
+    if (comparison.excluded.length) lines.push('', '### Excluded pairs', '',
+      ...comparison.excluded.map(pair => '- \x60' + escape(pair.key) + '\x60: ' + pair.reasons.map(escape).join('; ')))
   }
+  lines.push('', ...notes.map(note => '- ' + escape(note)))
   return lines.join('\n') + '\n'
 }
 
@@ -118,25 +183,34 @@ export function aggregateBenchmark(iteration: string, skillName = 'video-unleash
     summary[cfg] = data
   }
   let delta: Delta | undefined
+  let comparison: Comparison | undefined
   if (configs.length >= 2) {
     const [a, b] = configs
+    comparison = comparePairs(groups.get(a)!, groups.get(b)!, [a, b])
     delta = { comparison: a + ' - ' + b } as Delta
     for (const metric of metrics) {
-      const left = summary[a][metric].mean
-      const right = summary[b][metric].mean
+      const difference = comparison.metrics[metric].mean
       const digits = metric === 'time_seconds' ? 2 : metric === 'tokens' ? 1 : 4
-      delta[metric] = left === null || right === null ? null : signed(left - right, digits)
+      delta[metric] = difference === null ? null : signed(difference, digits)
     }
   }
   const metadata = {
     skill_name: skillName,
-    executor_model: model || [...new Set(runs.map(r => r.model).filter(Boolean))].sort().join(', '),
+    executor_model: [...new Set(runs.map(r => r.model).filter(Boolean))].sort().join(', '),
+    model_label: model || null,
     timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
     evals_run: [...new Set(runs.map(r => r.eval_id))].sort(), configurations: configs
   }
-  const benchmark = { metadata, runs, run_summary: { ...summary, ...(delta ? { delta } : {}) }, notes: [] }
+  const notes = [
+    'Configuration means describe all recorded runs; paired differences use matching eval/run keys with the same recorded model, effort, expected geometry and technical checks.',
+    'Unmatched or incompatible runs are excluded from differences, not from descriptive summaries. A metric uses only pairs measured on both sides; unpaired or missing observations cannot be filled by a configuration mean.',
+    'These controls do not verify identical prompts, source assets, time/token budgets or independent execution. Paired descriptive differences alone do not establish a causal tool benefit or editorial quality uplift.',
+    'Editorial judgments remain in each run or blind review artifact; technical pass rate is not an editorial score.'
+  ]
+  if (model) notes.push('--model supplies a display label only; it does not fill or override recorded per-run model identity.')
+  const benchmark = { metadata, runs, run_summary: { ...summary, ...(delta ? { delta } : {}) }, comparison, notes }
   writeResult(join(root, 'benchmark.json'), benchmark)
-  writeResult(join(root, 'benchmark.md'), markdown(metadata, summary, delta))
+  writeResult(join(root, 'benchmark.md'), markdown(metadata, summary, delta, comparison, notes))
   return benchmark
 }
 

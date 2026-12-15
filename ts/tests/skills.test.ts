@@ -143,8 +143,10 @@ test('benchmark aggregate computes sample deviation and deltas without inventing
       mkdirSync(run, { recursive: true })
       const passed = Number(rate) * 5
       save(join(run, 'grading.json'), {
+        grading_scope: 'technical', expected_geometry: { width: 1280, height: 720, fps: 30 },
+        expectations: Array.from({ length: 5 }, (_, i) => ({ text: 'Check ' + i, passed: i < passed })),
         summary: { pass_rate: rate, passed, failed: 5 - passed, total: 5 },
-        video_metrics: { max_shimmer_pct: shimmer }, execution_metrics: { total_tokens: tokens }
+        video_metrics: { max_shimmer_pct: shimmer }, execution_metrics: { total_tokens: tokens, model: 'fixture', effort: 'high' }
       })
       save(join(run, 'timing.json'), { total_duration_seconds: seconds })
     })
@@ -164,7 +166,10 @@ test('benchmark aggregate computes sample deviation and deltas without inventing
   }
   const md = readFileSync(path('benchmark.md'), 'utf8')
   assert.ok(md.includes('90.0% ± 14.1%') && md.includes('50.0% ± 14.1%'))
-  assert.ok(md.includes('+40.0 pp | -6.0 | -150 | -1.500'))
+  assert.ok(md.includes('| pass_rate | 2 | +40.0 pp |'))
+  assert.ok(md.includes('| time_seconds | 2 | -6.000 |'))
+  assert.ok(md.includes('| tokens | 2 | -150 |'))
+  assert.ok(md.includes('| max_shimmer_pct | 2 | -1.500 |'))
 })
 
 test('blind benchmark decodes both candidates and strips identifying titles', t => {

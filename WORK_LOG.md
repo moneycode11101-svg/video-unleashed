@@ -17,9 +17,18 @@ Completed in this pass:
   identity/version checks and a final consistency check. The targeted suite
   passed **15/15**, including four new mutation/read-reuse tests. An untimed
   300-second PCM fixture reduced voice reads from 115,200,264 to 28,800,132 bytes
-  and produced the identical project JSON hash. This is measured I/O reduction,
-  not a claimed overall video speedup; paired wall-time measurement is pending.
+  and produced the identical project JSON hash. The separately retained
+  benchmark (`ts/benchmarks/PLAN_SNAPSHOT.json`) used six alternating pairs of
+  fresh Node processes after warmups: median **333.961 ms -> 231.602 ms**.
+  This is a synthetic planning result, not an overall video or quality uplift.
 - `4487108` saved the initial scope and recovery checkpoint remotely.
+- `a1a9ac3` saved the verified planning optimization.
+- Benchmark aggregation now matches task/run pairs and requires recorded
+  model, effort, target geometry and technical-check compatibility. Each metric
+  uses only pairs measured on both sides. Incompatible/legacy runs remain in
+  descriptive summaries with explicit exclusions from deltas. Five new tests
+  and the existing harness tests passed **12/12**; a mixed-task sign reversal
+  and a missing-metric bias were reproduced before the fix.
 
 In progress, not yet validated:
 
@@ -27,8 +36,9 @@ In progress, not yet validated:
   including inherited hold-shot dependencies.
 - Separate context-dependent motion/audio review from unconditional technical
   failures in generic QA, while retaining explicit task expectations.
-- Compare evaluation results only on compatible paired runs; retain descriptive
-  summaries when task/model/effort/geometry evidence is missing or mismatched.
+- Honor the project subtitle default with explicit per-shot overrides in both
+  simulation and rendering.
+- Bind QA evidence to source bytes rather than file modification times.
 - Record measured improvements, remaining architecture limits and unsupported
   creative-quality claims in a focused audit report, outside the core skill.
 
