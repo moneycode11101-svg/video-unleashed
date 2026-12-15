@@ -5,11 +5,15 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile }
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { AudioLevels } from './audio.ts'
-import { contactSheet, execute } from './media.ts'
+import { contactSheet, execute, publicLocator } from './media.ts'
+
+export type ReferenceSection = { url: string; requested_from_seconds: number; requested_to_seconds: number }
 
 export type InspectOptions = {
   from?: number; to?: number; fps?: number; maxFrames?: number
   sound?: boolean; frames?: boolean; levels?: boolean
+  // The flat layout preserves the older research yt-frames artifact names.
+  sheets?: boolean; layout?: 'nested' | 'flat'; reference?: ReferenceSection
 }
 type Stream = {
   index: number; codec_type: string; codec_name?: string; width?: number; height?: number
@@ -22,10 +26,12 @@ type Artifact = { path: string; kind: 'frame' | 'sheet' | 'audio' | 'index'; byt
 type Frame = {
   index: number; path: string; pts: number; time_base: string
   source_time_seconds: number; time_seconds: number
+  estimated_reference_time_seconds?: number
 }
 export type InspectReport = {
   schema: 'vf-inspect@1'
   source: { name: string; bytes: number; sha256: string }
+  reference?: ReferenceSection & { time_mapping: 'requested section start + downloaded clip elapsed time'; verified: false }
   probe: Probe
   interval: { from_seconds: number; to_seconds: number; end_exclusive: true; timeline_origin_seconds: number }
   sampling: {
@@ -102,7 +108,7 @@ async function hashFile(path: string) {
   return hash.digest('hex')
 }
 
-async function emptyDestination(path: string) {
+export async function assertEmptyInspectionDestination(path: string) {
   let info
   try { info = await lstat(path) } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
@@ -122,12 +128,16 @@ function indexText(report: InspectReport) {
   const name = report.source.name.replace(/[\r\n`]/g, ' ')
   const interval = report.interval
   const levels = report.audio_levels
+  const reference = report.reference
   const measured = (value: number | null, unit: string) => value === null ? 'Unavailable' : seconds(value) + ' ' + unit
   return [
     '# Media inspection', '', '`' + name + '` · SHA-256 `' + report.source.sha256 + '`', '',
     'Interval: ' + seconds(interval.from_seconds) + 's ≤ t < ' + seconds(interval.to_seconds) + 's.',
     'Times are elapsed seconds from the container start (' + seconds(interval.timeline_origin_seconds) + 's on its PTS timeline).',
     'Frame times below come from decoded PTS, before resizing. Sampling keeps the first decoded frame in each ' + seconds(report.sampling.step_seconds) + 's bin.', '',
+    ...(reference ? ['Reference: <' + reference.url + '>',
+      'Requested section: ' + seconds(reference.requested_from_seconds) + 's..' + seconds(reference.requested_to_seconds) + 's.',
+      'Actual frame times and sheet labels refer to the downloaded clip. Estimated reference times add the requested section offset; alignment to the original video is not verified.', ''] : []),
     ...report.notes.map(note => '- ' + note), '',
     ...(report.audio ? ['Audio: [sound.wav](sound.wav), mono 24 kHz PCM. WAV 0s = source ' + seconds(interval.from_seconds) + 's; WAV ends at source ' + seconds(report.audio.to_seconds) + 's. Leading timestamp gaps retain their silence.', ''] : []),
     ...(levels ? ['## Audio levels', '', '| Measurement | Value |', '| --- | ---: |',
@@ -137,8 +147,13 @@ function indexText(report: InspectReport) {
       levels.method, '', ...levels.notes.map(note => '- ' + note), '',
       'Timed loudness points are in `inspect.json`. These are measurements, without normalization or a pass/fail threshold.', ''] : []),
     ...report.sheets.flatMap(sheet => ['## Frames ' + sheet.first_frame + '–' + sheet.last_frame, '', '![' + sheet.path + '](' + sheet.path + ')', '']),
-    ...(report.frames.length ? ['| Frame | Actual time (s) | Decoded PTS | Image |', '| --- | ---: | --- | --- |',
-      ...report.frames.map(frame => '| ' + frame.index + ' | ' + seconds(frame.time_seconds) + ' | ' + frame.pts + ' × ' + frame.time_base + ' | [' + frame.path + '](' + frame.path + ') |'), ''] : []),
+    ...(report.frames.length ? [reference
+      ? '| Frame | Actual clip time (s) | Estimated reference time (s) | Decoded clip PTS | Image |'
+      : '| Frame | Actual time (s) | Decoded PTS | Image |',
+      reference ? '| --- | ---: | ---: | --- | --- |' : '| --- | ---: | --- | --- |',
+      ...report.frames.map(frame => '| ' + frame.index + ' | ' + seconds(frame.time_seconds) + ' | ' +
+        (reference ? seconds(frame.estimated_reference_time_seconds!) + ' | ' : '') +
+        frame.pts + ' × ' + frame.time_base + ' | [' + frame.path + '](' + frame.path + ') |'), ''] : []),
     '[Machine-readable metadata and artifact hashes](inspect.json)', ''
   ].join('\n')
 }
@@ -149,6 +164,20 @@ export async function inspect(input: string, destination: string, options: Inspe
   const fps = numberOption(options.fps ?? 1, '--fps', Number.MIN_VALUE, 1000)
   const maxFrames = numberOption(options.maxFrames ?? 96, '--max-frames', 1, 480, true)
   const sound = options.sound ?? true, frames = options.frames ?? true, levels = options.levels ?? false
+  const sheets = options.sheets ?? true, layout = options.layout ?? 'nested'
+  if (!['nested', 'flat'].includes(layout)) throw new Error('Expected a nested or flat inspection layout')
+  let reference: InspectReport['reference']
+  if (options.reference) {
+    const url = publicLocator(options.reference.url)
+    if (!url) throw new Error('Expected a public reference URL without credentials')
+    const start = numberOption(options.reference.requested_from_seconds, 'Reference section start', 0, 1e9)
+    const end = numberOption(options.reference.requested_to_seconds, 'Reference section end', 0, 1e9)
+    if (end <= start) throw new Error('Reference section end must be after its start')
+    const locator = new URL(url)
+    locator.hash = ''
+    reference = { url: locator.href, requested_from_seconds: start, requested_to_seconds: end,
+      time_mapping: 'requested section start + downloaded clip elapsed time', verified: false }
+  }
   if (!sound && !frames && !levels) throw new Error('Request frames, sound, or audio levels')
   if (options.to !== undefined) {
     numberOption(options.to, '--to', 0, 1e9)
@@ -160,7 +189,7 @@ export async function inspect(input: string, destination: string, options: Inspe
   const requested = resolve(destination)
   await mkdir(dirname(requested), { recursive: true })
   const out = join(await realpath(dirname(requested)), basename(requested))
-  await emptyDestination(out)
+  await assertEmptyInspectionDestination(out)
 
   const info = await probe(source)
   const video = info.streams.find(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic)
@@ -199,6 +228,7 @@ export async function inspect(input: string, destination: string, options: Inspe
       step_seconds: step, selected_frames: 0, preview_max_edge: 960 },
     frames: [], sheets: [], artifacts: [], notes: []
   }
+  if (reference) report.reference = reference
   if (frames) report.notes.push('Sparse previews do not establish smooth motion, cut quality, or complete visual coverage; use vf analyze or vf qa for their specific measurements.')
   if (frames && step > 1 / fps * (1 + 1e-8)) report.notes.push('Sampling density was reduced to fit --max-frames across the whole selected interval.')
   if (options.to !== undefined && end < options.to) report.notes.push('The requested end was clamped to the probed media duration.')
@@ -227,8 +257,10 @@ export async function inspect(input: string, destination: string, options: Inspe
     } else if (sound) report.notes.push('The source has no audio stream; no WAV was produced.')
 
     if (frames && video) {
-      const frameDir = join(stage, 'frames')
-      await mkdir(frameDir)
+      const flat = layout === 'flat'
+      const frameDir = flat ? stage : join(stage, 'frames')
+      const frameName = (index: number) => flat ? 'frame-' + String(index).padStart(6, '0') + '.jpg' : String(index).padStart(4, '0') + '.jpg'
+      await mkdir(frameDir, { recursive: true })
       let timeBase: string | undefined, factor = NaN, observed = 0
       const timestamps: Omit<Frame, 'path' | 'index'>[] = []
       const bin = '(t-' + seconds(startPts) + ')/' + seconds(step) + '+0.0000001'
@@ -241,7 +273,7 @@ export async function inspect(input: string, destination: string, options: Inspe
         '-ss', seconds(from), '-t', seconds(length), '-protocol_whitelist', 'file,pipe', '-max_pixels', '40000000',
         '-threads', '1', '-i', source, '-map', '0:' + video.index, '-an', '-filter_threads', '1',
         '-vf', select + ',showinfo,' + scale, '-fps_mode', 'passthrough', '-frames:v', String(maxFrames),
-        '-map_metadata', '-1', '-map_chapters', '-1', '-threads', '1', '-pix_fmt', 'yuvj420p', '-q:v', '3', '-start_number', '1', join(frameDir, '%04d.jpg')], line => {
+        '-map_metadata', '-1', '-map_chapters', '-1', '-threads', '1', '-pix_fmt', 'yuvj420p', '-q:v', '3', '-start_number', '1', join(frameDir, flat ? 'frame-%06d.jpg' : '%04d.jpg')], line => {
         if (!line.includes('Parsed_showinfo_')) return
         const clock = line.match(/config in time_base:\s*(\d+)\/(\d+)/)
         if (clock) {
@@ -259,19 +291,21 @@ export async function inspect(input: string, destination: string, options: Inspe
         if (timestamps.length < maxFrames) timestamps.push({ pts, time_base: timeBase,
           source_time_seconds: Number(seconds(sourceTime)), time_seconds: Number(seconds(elapsed)) })
       })
-      const names = (await readdir(frameDir)).sort()
-      if (names.length > maxFrames || names.length !== timestamps.length || names.some((name, i) => name !== String(i + 1).padStart(4, '0') + '.jpg'))
+      const names = (await readdir(frameDir)).filter(name => !flat || name.startsWith('frame-')).sort()
+      if (names.length > maxFrames || names.length !== timestamps.length || names.some((name, i) => name !== frameName(i + 1)))
         throw new Error('Decoded images do not match their timestamp records')
-      report.frames = names.map((name, i) => ({ index: i + 1, path: 'frames/' + name, ...timestamps[i] }))
+      report.frames = names.map((name, i) => ({ index: i + 1, path: (flat ? '' : 'frames/') + name, ...timestamps[i],
+        ...(reference ? { estimated_reference_time_seconds: Number(seconds(reference.requested_from_seconds + timestamps[i].time_seconds)) } : {}) }))
       report.sampling.selected_frames = names.length
       if (!names.length) report.notes.push('No video frames decoded in the selected interval.')
-      for (let offset = 0; offset < report.frames.length; offset += 48) {
+      for (let offset = 0; sheets && offset < report.frames.length; offset += 48) {
         const batch = report.frames.slice(offset, offset + 48)
-        const name = 'frames' + String(report.sheets.length + 1).padStart(2, '0') + '.jpg'
+        const name = flat ? (report.sheets.length ? 'frames-' + (report.sheets.length + 1) : 'frames') + '.jpg'
+          : 'frames' + String(report.sheets.length + 1).padStart(2, '0') + '.jpg'
         await contactSheet(batch.map(frame => ({ path: join(stage, frame.path),
           label: '#' + frame.index + ' ' + seconds(frame.time_seconds) + 's', stamp: '#' + frame.index + ' ' + seconds(frame.time_seconds) + 's' })), join(stage, name), { native: false })
         report.sheets.push({ path: name, first_frame: batch[0].index, last_frame: batch.at(-1)!.index })
-        notes.push(name + ': ' + batch.length + ' frames, actual source times ' + seconds(batch[0].time_seconds) + 's..' + seconds(batch.at(-1)!.time_seconds) + 's; read left to right, top to bottom (up to 4 columns).')
+        notes.push(name + ': ' + batch.length + ' frames, actual ' + (reference ? 'downloaded clip' : 'source') + ' times ' + seconds(batch[0].time_seconds) + 's..' + seconds(batch.at(-1)!.time_seconds) + 's; read left to right, top to bottom (up to 4 columns).')
       }
     } else if (frames) report.notes.push('The source has no moving-image stream; no frames were produced.')
 
@@ -296,7 +330,7 @@ export async function inspect(input: string, destination: string, options: Inspe
     if (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].some(key => before[key as keyof typeof before] !== after[key as keyof typeof after]))
       throw new Error('Source changed during inspection; no packet was published')
     await writeFile(join(stage, 'inspect.json'), json(report), { flag: 'wx' })
-    await emptyDestination(out)
+    await assertEmptyInspectionDestination(out)
     await rename(stage, out)
     return { directory: out, manifest: join(out, 'inspect.json'), index: join(out, 'INDEX.md'), report,
       audio: report.audio ? [join(out, report.audio.path)] : [],

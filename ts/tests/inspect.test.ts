@@ -41,6 +41,45 @@ test('inspect packages original media with real timestamps, hashes and optional 
   noStage(f.dir)
 })
 
+test('flat reference packets retain clip PTS, mark offset estimates, and omit unrequested sheets', async t => {
+  const f = fixture(t), source = f.movie('section.mp4')
+  const result = await inspect(source, f.path('reference'), {
+    sound: false, fps: 5, maxFrames: 2, layout: 'flat', sheets: false,
+    reference: { url: 'https://www.youtube.com/watch?v=A_bCDEf-123', requested_from_seconds: 12.25, requested_to_seconds: 12.85 }
+  })
+  const report = read(result.manifest)
+  assert.deepEqual(report.frames.map((frame: any) => frame.path), ['frame-000001.jpg', 'frame-000002.jpg'])
+  assert.deepEqual(report.frames.map((frame: any) => frame.time_seconds), [0, .3])
+  assert.deepEqual(report.frames.map((frame: any) => frame.estimated_reference_time_seconds), [12.25, 12.55])
+  assert.equal(report.reference.verified, false)
+  assert.equal(report.reference.time_mapping, 'requested section start + downloaded clip elapsed time')
+  assert.deepEqual(report.sheets, [])
+  assert.deepEqual(result.images, [])
+  assert.deepEqual(result.audio, [])
+  assert.deepEqual(readdirSync(result.directory).sort(), ['INDEX.md', 'frame-000001.jpg', 'frame-000002.jpg', 'inspect.json'])
+  for (const artifact of report.artifacts) assert.equal(artifact.sha256, digest(readFileSync(join(result.directory, artifact.path))))
+  const index = readFileSync(result.index, 'utf8')
+  assert.match(index, /Actual clip time \(s\)/)
+  assert.match(index, /Estimated reference time \(s\)/)
+  assert.match(index, /alignment to the original video is not verified/)
+  noStage(f.dir)
+})
+
+test('invalid reference context is rejected without publishing or exposing credentials', async t => {
+  const f = fixture(t), source = f.movie('section.mp4')
+  const reference = { url: 'https://example.org/source', requested_from_seconds: 12, requested_to_seconds: 14 }
+  for (const invalid of [
+    { ...reference, url: 'https://user:private-fixture@example.org/source' },
+    { ...reference, requested_from_seconds: NaN },
+    { ...reference, requested_to_seconds: 12 }
+  ]) {
+    await assert.rejects(inspect(source, f.path('invalid-reference'), { reference: invalid }), error =>
+      error instanceof Error && /reference|Reference/.test(error.message) && !error.message.includes('private-fixture'))
+  }
+  assert.equal(existsSync(f.path('invalid-reference')), false)
+  noStage(f.dir)
+})
+
 test('bounded sampling spans the selected range rather than stopping at an early frame cap', async t => {
   const f = fixture(t), source = f.path('three.mp4')
   f.media('-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30:duration=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1', source)

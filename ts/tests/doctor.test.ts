@@ -38,8 +38,11 @@ test('Node-only commands stay available and speech capability follows the actual
   symlinkSync(process.execPath, path('node'))
   const env = { PATH: dir, VU_PYTHON: path('missing-python'), VU_CORE_BIN: path('missing-core') }
   const args = [path('ts/src/cli.ts'), 'doctor']
+  tool('yt-dlp', 'process.exit(99)')
   const report = JSON.parse(run(process.execPath, [...args, '--require', 'research', '--require', 'scout', '--require', 'plan', '--require', 'library'], 0, env).stdout)
   assert.equal(report.capabilities.inspect.available, false)
+  assert.equal(report.capabilities.research_youtube.available, true)
+  assert.equal(report.capabilities.research_youtube_frames.available, false)
   assert.equal(report.capabilities.asr_python.available, false)
   assert.equal(report.optional.PIXABAY_KEY, 'unset')
   for (const name of ['ffmpeg', 'ffprobe', 'espeak', 'whisper']) tool(name, 'process.exit(99)')
@@ -47,6 +50,7 @@ test('Node-only commands stay available and speech capability follows the actual
   assert.equal(speech.optional.espeak, 'installed')
   assert.equal(speech.optional.whisper, 'installed')
   assert.equal(speech.capabilities.local_tts.available, true)
+  assert.equal(speech.capabilities.research_youtube_frames.available, true)
   assert.equal(speech.capabilities.asr_python.available, false)
   assert.equal(speech.capabilities.asr_whisper_cli.available, false)
 })

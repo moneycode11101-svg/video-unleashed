@@ -1,9 +1,9 @@
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, extname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { publicFetch } from './network.ts'
-import { contactSheet, decodeEntities, execute, parallel, plainText, publicLocator, requestJson, requestMedia, temporary } from './media.ts'
+import { decodeEntities, execute, parallel, plainText, publicLocator, requestJson, requestMedia, temporary } from './media.ts'
 import type { Requester } from './media.ts'
 
 type Cue = { start:number; end:number; text:string }
@@ -338,27 +338,22 @@ export async function ytClip(video:string, start:number, end:number, output:stri
   })
 }
 
-export async function ytFrames(video:string, start:number, end:number, output:string, fps = 1, sheet = false) {
-  if (!(fps > 0 && Number.isFinite(fps))) throw new Error('Expected positive FPS')
+export async function ytFrames(video:string, start:number, end:number, output:string, fps = 1, sheet = false, maxFrames = 96) {
+  const url = youtubeUrl(video)
+  if (!(Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end > start && end <= 1e9))
+    throw new Error('Expected 0 <= from < to <= 1000000000 in seconds')
+  if (!(fps > 0 && fps <= 1000 && Number.isFinite(fps))) throw new Error('Expected FPS above 0 and at most 1000')
+  if (!Number.isSafeInteger(maxFrames) || maxFrames < 1 || maxFrames > 480) throw new Error('Expected --max-frames in 1..480')
   const out = resolve(output)
-  await temporary(async dir => {
+  const { inspect, assertEmptyInspectionDestination } = await import('./inspect.ts')
+  // Reject an existing packet before downloading, then let inspect recheck at
+  // atomic publication. The downloaded clip is private temporary input only.
+  await assertEmptyInspectionDestination(out)
+  return temporary(async dir => {
     const clip = join(dir, 'slice.mp4')
     await ytClip(video, start, end, clip)
-    await execute('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', clip,
-      '-vf', 'fps=' + fps + ':round=up', '-q:v', '2', join(dir, 'frame-%06d.jpg')])
-    const files = (await readdir(dir)).filter(name => /^frame-\d+\.jpg$/.test(name)).sort()
-    if (!files.length) throw new Error('No frames in selected range')
-    await mkdir(out, { recursive:true })
-    if (sheet) {
-      for (let offset = 0; offset < files.length; offset += 200) {
-        const tiles = files.slice(offset, offset + 200).map((name, index) => {
-          const label = (start + (offset + index) / fps).toFixed(2) + 's'
-          return { path:join(dir, name), label, stamp:'#' + (offset + index + 1) + '  ' + label }
-        })
-        await contactSheet(tiles, join(out, offset ? 'frames-' + (offset / 200 + 1) + '.jpg' : 'frames.jpg'))
-      }
-    }
-    for (const name of files) await copyFile(join(dir, name), join(out, basename(name)))
+    return inspect(clip, out, { from: 0, to: end - start, fps, maxFrames, sound: false, frames: true,
+      sheets: sheet, layout: 'flat', reference: { url, requested_from_seconds: start, requested_to_seconds: end } })
   })
 }
 
@@ -445,7 +440,8 @@ export async function researchMain(args:string[], request:Requester = publicFetc
       'vf research collect <query> --out DIR [--limit 8] [--read 0] [--engine auto|google|ddg] [--max-chars 20000] [--json]\n' +
       'vf research yt-transcript <video> [--lang en,ko] [--find regex] [--context 2] [--json]\n' +
       'vf research yt-clip <video> --from SEC --to SEC --out file.mp4 [--max-height 720]\n' +
-      'vf research yt-frames <video> --from SEC --to SEC --out DIR [--fps 1] [--sheet]')
+      'vf research yt-frames <video> --from SEC --to SEC --out NEW_OR_EMPTY_DIR [--fps 1] [--max-frames 96] [--sheet]\n' +
+      'yt-frames uses bounded inspection: sheet labels are actual clip times; reference-time estimates add the requested section offset.')
     return 0
   }
   if (!input?.trim()) throw new Error('A search query, source URL or video ID is required')
@@ -478,12 +474,15 @@ export async function researchMain(args:string[], request:Requester = publicFetc
     return result.status === 'ok' ? 0 : 1
   }
   if (command === 'yt-clip' || command === 'yt-frames') {
-    const options = { from:string, to:string, out:string, ...(command === 'yt-clip' ? {'max-height':string} : {fps:string, sheet:boolean}) }
+    const options = { from:string, to:string, out:string, ...(command === 'yt-clip' ? {'max-height':string} : {fps:string, 'max-frames':string, sheet:boolean}) }
     const { values } = parseArgs({ args:tail, options })
     if (!values.out || !values.from?.trim() || !values.to?.trim()) throw new Error('Expected --from, --to and --out')
     const start = Number(values.from), end = Number(values.to)
     if (command === 'yt-clip') await ytClip(input, start, end, values.out, Number(values['max-height'] ?? 720))
-    else await ytFrames(input, start, end, values.out, Number(values.fps ?? 1), values.sheet ?? false)
+    else {
+      const result = await ytFrames(input, start, end, values.out, Number(values.fps ?? 1), values.sheet ?? false, Number(values['max-frames'] ?? 96))
+      console.log(result.index + '\n' + result.manifest)
+    }
     return 0
   }
   let rows: Result[] | Cue[]

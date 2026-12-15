@@ -49,7 +49,8 @@ export async function diagnose() {
   })
   const capabilities: Record<string, ReturnType<typeof capability>> = {
     research: capability(['node'], [], 'Public network and provider responses are not tested.'),
-    research_youtube: capability(['node', 'yt-dlp'], [], 'Clips and frame sheets also require FFmpeg; captions must exist upstream.'),
+    research_youtube: capability(['node', 'yt-dlp'], [], 'Caption retrieval only; captions must exist upstream.'),
+    research_youtube_frames: capability(['node', 'yt-dlp', 'ffmpeg', 'ffprobe'], [], 'Download and inspect a reference clip; provider access is not tested.'),
     scout: capability(['node'], [], 'Provider credentials and network access are not tested.'),
     scout_sheet: capability(['node'], ['vf-core', 'ffmpeg']),
     library: capability(['node']),

@@ -70,7 +70,12 @@ These paths are a suggested layout, not an extra job format:
 ./bin/vf research read https://example.org/article --out job/references/article
 ./bin/vf research yt-transcript VIDEO_URL --find 'heat|temperature' --context 2 --json
 ./bin/vf research yt-clip VIDEO_URL --from 12 --to 18 --out job/references/clip.mp4
+./bin/vf research yt-frames VIDEO_URL --from 12 --to 18 --fps 2 --max-frames 24 --sheet --out job/references/frames
 ```
+
+`yt-frames` uses the same inspector as local media. Its default is at most 96 frames across the downloaded interval; `--max-frames` changes the bound. The destination must be new or empty. Existing `frame-000001.jpg` and `frames.jpg` names are retained, with `inspect.json` and `INDEX.md` added. `--sheet` is optional and uses FFmpeg without requiring the native core or fonts. Check these dependencies with `vf doctor --require research_youtube_frames`.
+
+The reference packet records the canonical video URL and requested source interval. Frame PTS and sheet labels are actual times in the downloaded clip. `estimated_reference_time_seconds` adds the requested source offset, with `reference.verified: false`: the download request alone does not verify exact alignment to the original source video.
 
 `collect` searches once and reads at most three selected pages concurrently, preserving result order. By default `--read 0` saves search excerpts only; `--read N` reads the first N distinct result URLs, up to 20 and the search limit. There are no model summaries or hidden follow-up searches. The index labels search excerpts separately from fetched bodies and records unavailable/truncated content. The caller decides which evidence to use.
 

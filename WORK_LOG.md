@@ -22,21 +22,29 @@ an interrupted session does not lose completed work.
 - `78170ae` preserves explicit TTS gaps and makes internal pause
   compaction opt-in with `--compact-pauses`. Exact PCM, word/line timings,
   plan end, cache reuse and reversible option changes passed **11/11 targeted
-  tests** (two new tests and nine existing workflow tests). The complete suite
-  will run again after the remaining integration changes.
-- This checkpoint adds three contextual fewshot cases and a 64-line guide,
+  tests** (two new tests and nine existing workflow tests).
+- `4359899` adds three contextual fewshot cases and a 64-line guide,
   with explicit mixed-image regions and limits on static-image claims. All
   four original PNG files are unchanged. **3/3 targeted tests** passed for
   image/region references, guide links and the illustrated bar geometry.
+- This checkpoint routes YouTube frame observation through the same inspector
+  as local media, retains the older flat artifact names, bounds sampling and
+  protects existing packets. The source request and actual downloaded-clip
+  timestamps are separated. **24/24 related tests** passed, including four new
+  YouTube integration tests; doctor coverage also checks caption-only versus
+  frame-observation prerequisites.
+- Final verification on **2026-12-15 11:13 KST** passed **115/115 Node tests**,
+  with zero failures or skipped tests, in about 18.7 seconds. `git diff --check`
+  passed. The refreshed upstream `main` was still `bfc0749`. The original
+  four fewshot PNG files remain byte-identical to `be56b3c`.
 
-### Current work
+### Current status
 
-1. Consolidate `research yt-frames` with `inspect`. Its older extractor still
-   has separate sampling, timestamps and output publication. Retain actual
-   downloaded-clip timestamps and distinguish them from a requested source
-   interval; bound frame output and protect previous observations.
-2. Recheck cross-command artifact compatibility, run the relevant regressions
-   and then the complete suite, and update the same PR with verified changes.
+The selected implementation pass is complete: shared local/YouTube
+observation, explicit TTS pause control and contextual fewshot cases are
+verified. PR #1 is the publication and integration record; check its current
+state and the remote branch before starting further work. Preserve the
+individual checkpoint commits when integrating this branch.
 
 The voice review also identified a separate potential extension: explicitly
 replacing TTS timing with ASR inside the same job. The existing voice binding
@@ -55,8 +63,8 @@ Do not describe a work-in-progress checkpoint as a validated result.
 Fetch the integration branch, inspect its latest commit and this log, and
 check `git status` before editing. Preserve any uncommitted work. Compare
 with current `origin/main` because another session may update the project.
-Continue the first unfinished item above rather than repeating the completed
-integration. The normal regression command is `npm test`; FFmpeg and ffprobe
+Continue only work not already recorded as complete above. The normal
+regression command is `npm test`; FFmpeg and ffprobe
 must be available. If the host has no writable default temporary directory,
 set `TMPDIR` to an existing writable directory for the test run.
 
