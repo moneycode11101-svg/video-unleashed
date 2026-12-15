@@ -108,16 +108,13 @@ test('grade_run measures a real video, preserves eval text, and rejects defects 
   assert.equal(valid.video_metrics.fps, 30)
   assert.equal(valid.video_metrics.max_shimmer_pct, 0.48)
   assert.equal(grade(2, 2).summary.failed, 1)
-  const source = '#include "vf_plugin.hpp"\nextern "C" void vf_render_frame(BLContext*, const VfFrameCtx*, const char*) {}\n'
+  const source = 'void sample() {}\n'
   const hash = digest(source)
   mkdirSync(path('presets/example'), { recursive: true })
   writeFileSync(path('presets/example/part.cpp'), source)
-  const preset = { name: 'example', runtime: 'cpp20', sha256: hash, deterministic: true,
-    probe_count: 2, frame_hashes: [digest('a'), digest('b'), digest('c')], test_props: {},
-    pixel_format: 'BGRA-premultiplied', binary_sha256: digest('recorded fixture binary') }
+  const preset = { name: 'example', sha256: hash, deterministic: true, frame_hashes: [digest('a'), digest('b'), digest('c')] }
   save(path('presets/example/meta.json'), preset)
-  save(path('presets/index.json'), { schema: 'vf-presets@1', runtime: 'cpp20',
-    presets: { example: { name: 'example', sha256: hash } } })
+  save(path('presets/index.json'), { presets: { example: preset } })
   assert.equal(grade(2).summary.passed, 6)
   writeFileSync(path('presets/example/part.cpp'), 'void changed() {}\n')
   assert.equal(grade(2, 2).summary.failed, 1)

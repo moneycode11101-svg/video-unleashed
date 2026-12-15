@@ -1,229 +1,13 @@
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { createHash, randomUUID } from 'node:crypto'
-import { dirname, extname, join, resolve } from 'node:path'
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { publicFetch } from './network.ts'
-import { decodeEntities, execute, parallel, plainText, publicLocator, requestJson, requestMedia, temporary } from './media.ts'
+import { contactSheet, decodeEntities, execute, plainText, publicLocator, requestJson, requestMedia, temporary } from './media.ts'
 import type { Requester } from './media.ts'
 
 type Cue = { start:number; end:number; text:string }
 type Result = { title:string; url:string; snippet:string }
-
-type RawRecord = { bytes:number; sha256:string; file?:string; redacted?:boolean }
-export type SourceRecord = {
-  schema:'vf-research-source@1'; url:string; finalUrl:string|null; fetchedAt:string
-  evidence:'body'; status:'ok'|'unavailable'; httpStatus:number|null; contentType:string|null
-  extraction:'static-html'|'text'|null; title:string; body:string; textChars:number
-  truncated:boolean; raw:RawRecord|null; error?:string
-}
-type SourceCapture = { source:SourceRecord; raw?:Buffer }
-type SearchRecord = {
-  url:string|null; finalUrl:string|null; fetchedAt:string; httpStatus:number|null
-  status:'ok'|'unavailable'; responseSha256?:string; raw?:RawRecord; error?:string
-}
-type CollectedResult = Result & {
-  evidence:'search_excerpt'; bodyStatus:'not_requested'|'ok'|'unavailable'; source?:string; truncated?:boolean
-}
-type Collection = {
-  schema:'vf-research-collection@1'; query:string; engine:string; fetchedAt:string
-  status:'ok'|'partial'|'unavailable'; requests:SearchRecord[]; results:CollectedResult[]; error?:string
-}
-
-const sourceByteLimit = 4 << 20
-const sha256 = (data:Buffer) => createHash('sha256').update(data).digest('hex')
-
-function characterLimit(value:number) {
-  if (!Number.isSafeInteger(value) || value < 1 || value > 200_000) throw new Error('Expected --max-chars in 1..200000')
-}
-
-function sourceUrl(input:string) {
-  if (!publicLocator(input)) throw new Error('Expected a public HTTPS source URL without credentials')
-  const url = new URL(input)
-  url.hash = ''
-  return url.href
-}
-
-function sourceText(raw:Buffer, contentType:string) {
-  const mime = contentType.split(';')[0].trim().toLowerCase()
-  if (mime && !/^(?:text\/(?:html|plain|markdown)|application\/(?:xhtml\+xml|json|[\w.+-]+\+json|xml))$/.test(mime))
-    throw new Error('Unsupported source type; use a public HTML or text page')
-  const charset = /charset\s*=\s*["']?([^;\s"']+)/i.exec(contentType)?.[1] ?? 'utf-8'
-  let text:string
-  try { text = new TextDecoder(charset, { fatal:true }).decode(raw) }
-  catch { throw new Error('Source text encoding is unavailable') }
-  if (text.includes('\u0000')) throw new Error('Source is not usable text')
-  const html = /^(?:text\/html|application\/xhtml\+xml)$/.test(mime) ||
-    (!mime && /^\s*(?:<!doctype\s+html|<(?:html|head|title|body|main|article|p)\b)/i.test(text))
-  const title = html ? plainText(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(text)?.[1] ?? '') : ''
-  if (html) {
-    text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-      .replace(/<(script|style|template|noscript|svg|head|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
-      .replace(/<\/?(?:p|div|h[1-6]|li|ul|ol|section|article|main|blockquote|pre|tr|br|hr)\b[^>]*>/gi, '\n')
-      .replace(/<\/?(?:td|th)\b[^>]*>/gi, '\t').replace(/<[^>]*>/g, '')
-    text = decodeEntities(text)
-  }
-  text = text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
-    .split('\n').map(line => line.replace(/[\t \u00a0]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
-  return { title, text, extraction:html ? 'static-html' as const : 'text' as const }
-}
-
-/** Static public text, not a browser render or a claim of complete article extraction. */
-export async function readSource(input:string, maxChars = 20_000, request:Requester = publicFetch):Promise<SourceCapture> {
-  characterLimit(maxChars)
-  const url = sourceUrl(input)
-  const source:SourceRecord = {
-    schema:'vf-research-source@1', url, finalUrl:null, fetchedAt:new Date().toISOString(),
-    evidence:'body', status:'unavailable', httpStatus:null, contentType:null,
-    extraction:null, title:'', body:'', textChars:0, truncated:false, raw:null
-  }
-  let raw:Buffer|undefined
-  try {
-    const response = await request(url, {
-      maxBytes:sourceByteLimit, timeoutMs:30_000,
-      headers:{ accept:'text/html, application/xhtml+xml, text/plain, text/markdown;q=0.9' }
-    })
-    source.fetchedAt = new Date().toISOString()
-    source.httpStatus = response.status
-    source.contentType = response.headers.get('content-type')
-    if (response.url) source.finalUrl = sourceUrl(response.url)
-    raw = Buffer.from(await response.arrayBuffer())
-    if (raw.length > sourceByteLimit) { raw = undefined; throw new Error('limit') }
-    source.raw = { bytes:raw.length, sha256:sha256(raw) }
-  } catch {
-    source.error = 'Public source unavailable, rejected, truncated, or over the 4 MiB response limit'
-    return { source }
-  }
-  if (source.httpStatus! < 200 || source.httpStatus! >= 300) {
-    source.error = 'Public source HTTP ' + source.httpStatus
-  } else {
-    try {
-      const parsed = sourceText(raw, source.contentType ?? '')
-      source.title = parsed.title
-      source.extraction = parsed.extraction
-      source.textChars = parsed.text.length
-      source.body = parsed.text.slice(0, maxChars).replace(/[\ud800-\udbff]$/, '')
-      source.truncated = source.body.length < source.textChars
-      if (!source.body) throw new Error('No usable static text in source response')
-      source.status = 'ok'
-    } catch (error) { source.error = (error as Error).message }
-  }
-  return { source, raw }
-}
-
-async function freshDirectory(output:string) {
-  const path = resolve(output)
-  await mkdir(dirname(path), { recursive:true })
-  try { await mkdir(path) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Output directory already exists; choose a new --out directory')
-    throw error
-  }
-  return path
-}
-
-const saveJson = (path:string, data:unknown) => writeFile(path, JSON.stringify(data, null, 2) + '\n', { flag:'wx' })
-
-async function saveSource(path:string, capture:SourceCapture) {
-  if (capture.raw) {
-    capture.source.raw!.file = 'response.bin'
-    await writeFile(join(path, 'response.bin'), capture.raw, { flag:'wx' })
-  }
-  if (capture.source.status === 'ok') await writeFile(join(path, 'body.txt'), capture.source.body + '\n', { flag:'wx' })
-  await saveJson(join(path, 'source.json'), capture.source)
-}
-
-function searchLocation(input:string, redact:(text:string)=>string) {
-  try {
-    const url = new URL(input)
-    for (const key of [...url.searchParams.keys()]) if (/key|token|secret|auth|password|credential|signature|^cx$/i.test(key)) url.searchParams.delete(key)
-    return sourceUrl(redact(url.href))
-  } catch { return null }
-}
-
-/** Save the responses that produced the index; page reads are explicit and use no model. */
-export async function collectSources(query:string, output:string,
-  options:{limit?:number; read?:number; engine?:string; maxChars?:number} = {}, request:Requester = publicFetch):Promise<Collection> {
-  const { limit = 8, read = 0, engine = 'auto', maxChars = 20_000 } = options
-  if (!query.trim() || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Expected a query and limit of 1..100')
-  if (!Number.isSafeInteger(read) || read < 0 || read > Math.min(limit, 20)) throw new Error('Expected --read in 0..min(limit, 20)')
-  if (!['auto','google','ddg'].includes(engine)) throw new Error('Unknown search engine')
-  characterLimit(maxChars)
-  const secrets = [process.env.GOOGLE_API_KEY, process.env.GOOGLE_CSE_ID].filter((value):value is string => !!value)
-  const redact = (text:string) => secrets.flatMap(value => [value, encodeURIComponent(value)])
-    .reduce((safe, value) => safe.split(value).join('[redacted]'), text)
-  const path = await freshDirectory(output)
-  await mkdir(join(path, 'search'))
-  const collection:Collection = {
-    schema:'vf-research-collection@1', query:redact(query), engine, fetchedAt:new Date().toISOString(),
-    status:'ok', requests:[], results:[]
-  }
-  let writeFailure:unknown
-  const captureRequest:Requester = async (input, init) => {
-    const record:SearchRecord = { url:searchLocation(String(input), redact), finalUrl:null,
-      fetchedAt:new Date().toISOString(), httpStatus:null, status:'unavailable' }
-    collection.requests.push(record)
-    let response:Response, raw:Buffer
-    try {
-      response = await request(input, init)
-      record.fetchedAt = new Date().toISOString()
-      record.httpStatus = response.status
-      record.finalUrl = response.url ? searchLocation(response.url, redact) : null
-      raw = Buffer.from(await response.clone().arrayBuffer())
-      if (raw.length > (init?.maxBytes ?? (8 << 20))) throw new Error('limit')
-    } catch {
-      record.error = 'Search response unavailable, rejected, truncated, or over its response limit'
-      throw new Error(record.error)
-    }
-    const text = raw.toString('utf8'), safe = redact(text)
-    const saved = text === safe ? raw : Buffer.from(safe)
-    const file = 'search/' + String(collection.requests.length).padStart(3, '0') + '.bin'
-    record.responseSha256 = sha256(raw)
-    record.raw = { file, bytes:saved.length, sha256:sha256(saved), redacted:text !== safe }
-    record.status = response.ok ? 'ok' : 'unavailable'
-    if (!response.ok) record.error = 'Search HTTP ' + response.status
-    try { await writeFile(join(path, file), saved, { flag:'wx' }) }
-    catch (error) { writeFailure = error; throw error }
-    return response
-  }
-  try {
-    const rows = await webSearch(query, limit, engine, captureRequest)
-    const seen = new Set<string>()
-    for (const row of rows) {
-      const url = sourceUrl(row.url)
-      if (seen.has(url)) continue
-      seen.add(url)
-      collection.results.push({ title:redact(row.title), url, snippet:redact(row.snippet), evidence:'search_excerpt', bodyStatus:'not_requested' })
-    }
-  } catch {
-    if (writeFailure) throw writeFailure
-    collection.status = 'unavailable'
-    collection.error = 'Search unavailable; retained responses and request status describe what was received'
-  }
-  if (read && collection.results.length) await mkdir(join(path, 'sources'))
-  await parallel(collection.results.slice(0, read), 3, async (row, i) => {
-    const dir = 'sources/' + String(i + 1).padStart(3, '0')
-    await mkdir(join(path, dir))
-    const capture = await readSource(row.url, maxChars, request)
-    await saveSource(join(path, dir), capture)
-    row.source = dir + '/source.json'
-    row.bodyStatus = capture.source.status
-    row.truncated = capture.source.truncated
-    if (row.bodyStatus === 'unavailable') collection.status = 'partial'
-  })
-  await saveJson(join(path, 'index.json'), collection)
-  const escape = (text:string) => text.replace(/[\\`*_[\]<>]/g, '\\$&').replace(/\s+/g, ' ')
-  const lines = ['# Research collection', '', 'Query: ' + escape(collection.query),
-    'Status: ' + collection.status, 'Captured at: ' + collection.fetchedAt, '',
-    'Search excerpts are not page bodies. Static text may omit client-rendered content. Raw responses and provenance are in index.json and source.json.', '']
-  if (collection.error) lines.push(collection.error, '')
-  for (const [i, row] of collection.results.entries()) lines.push(
-    '## ' + (i + 1) + '. ' + escape(row.title.slice(0, 160)), '', row.url, '',
-    'Search excerpt: ' + escape(row.snippet.slice(0, 240)), '',
-    'Body: ' + row.bodyStatus + (row.truncated ? ' (display truncated; raw response retained)' : '') +
-      (row.source ? '; ' + row.source : ''), '')
-  await writeFile(join(path, 'index.md'), lines.join('\n'), { flag:'wx' })
-  return collection
-}
 
 function seconds(text:string) {
   return text.replace(',', '.').split(':').reduce((n, p) => 60 * n + Number(p), 0)
@@ -338,22 +122,27 @@ export async function ytClip(video:string, start:number, end:number, output:stri
   })
 }
 
-export async function ytFrames(video:string, start:number, end:number, output:string, fps = 1, sheet = false, maxFrames = 96) {
-  const url = youtubeUrl(video)
-  if (!(Number.isFinite(start) && start >= 0 && Number.isFinite(end) && end > start && end <= 1e9))
-    throw new Error('Expected 0 <= from < to <= 1000000000 in seconds')
-  if (!(fps > 0 && fps <= 1000 && Number.isFinite(fps))) throw new Error('Expected FPS above 0 and at most 1000')
-  if (!Number.isSafeInteger(maxFrames) || maxFrames < 1 || maxFrames > 480) throw new Error('Expected --max-frames in 1..480')
+export async function ytFrames(video:string, start:number, end:number, output:string, fps = 1, sheet = false) {
+  if (!(fps > 0 && Number.isFinite(fps))) throw new Error('Expected positive FPS')
   const out = resolve(output)
-  const { inspect, assertEmptyInspectionDestination } = await import('./inspect.ts')
-  // Reject an existing packet before downloading, then let inspect recheck at
-  // atomic publication. The downloaded clip is private temporary input only.
-  await assertEmptyInspectionDestination(out)
-  return temporary(async dir => {
+  await temporary(async dir => {
     const clip = join(dir, 'slice.mp4')
     await ytClip(video, start, end, clip)
-    return inspect(clip, out, { from: 0, to: end - start, fps, maxFrames, sound: false, frames: true,
-      sheets: sheet, layout: 'flat', reference: { url, requested_from_seconds: start, requested_to_seconds: end } })
+    await execute('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', clip,
+      '-vf', 'fps=' + fps + ':round=up', '-q:v', '2', join(dir, 'frame-%06d.jpg')])
+    const files = (await readdir(dir)).filter(name => /^frame-\d+\.jpg$/.test(name)).sort()
+    if (!files.length) throw new Error('No frames in selected range')
+    await mkdir(out, { recursive:true })
+    if (sheet) {
+      for (let offset = 0; offset < files.length; offset += 200) {
+        const tiles = files.slice(offset, offset + 200).map((name, index) => {
+          const label = (start + (offset + index) / fps).toFixed(2) + 's'
+          return { path:join(dir, name), label, stamp:'#' + (offset + index + 1) + '  ' + label }
+        })
+        await contactSheet(tiles, join(out, offset ? 'frames-' + (offset / 200 + 1) + '.jpg' : 'frames.jpg'))
+      }
+    }
+    for (const name of files) await copyFile(join(dir, name), join(out, basename(name)))
   })
 }
 
@@ -432,64 +221,31 @@ export async function webSearch(query:string, limit = 8, engine = 'auto', reques
   return rows.slice(0, limit)
 }
 
-export async function researchMain(args:string[], request:Requester = publicFetch):Promise<number> {
+export async function researchMain(args:string[]):Promise<number> {
   const [command, input, ...tail] = args
   if (command === '--help' || command === '-h') {
     console.log('vf research web <query> [--limit 8] [--engine auto|google|ddg] [--json]\n' +
-      'vf research read <URL> [--out DIR] [--max-chars 20000] [--json]\n' +
-      'vf research collect <query> --out DIR [--limit 8] [--read 0] [--engine auto|google|ddg] [--max-chars 20000] [--json]\n' +
       'vf research yt-transcript <video> [--lang en,ko] [--find regex] [--context 2] [--json]\n' +
       'vf research yt-clip <video> --from SEC --to SEC --out file.mp4 [--max-height 720]\n' +
-      'vf research yt-frames <video> --from SEC --to SEC --out NEW_OR_EMPTY_DIR [--fps 1] [--max-frames 96] [--sheet]\n' +
-      'yt-frames uses bounded inspection: sheet labels are actual clip times; reference-time estimates add the requested section offset.')
+      'vf research yt-frames <video> --from SEC --to SEC --out DIR [--fps 1] [--sheet]')
     return 0
   }
-  if (!input?.trim()) throw new Error('A search query, source URL or video ID is required')
+  if (!input?.trim()) throw new Error('A search query or video ID is required')
   const string = { type:'string' } as const, boolean = { type:'boolean' } as const
-  if (command === 'read') {
-    const { values } = parseArgs({ args:tail, options:{out:string, 'max-chars':string, json:boolean} })
-    const maxChars = Number(values['max-chars'] ?? 20_000)
-    characterLimit(maxChars)
-    sourceUrl(input)
-    const out = values.out ? await freshDirectory(values.out) : undefined
-    const capture = await readSource(input, maxChars, request)
-    if (out) await saveSource(out, capture)
-    if (values.json) console.log(JSON.stringify(capture.source, null, 2))
-    else if (capture.source.status === 'ok') {
-      console.log(capture.source.body)
-      if (capture.source.truncated) console.error('Static text display truncated; use --out to retain the complete response')
-    } else console.error(capture.source.error)
-    return capture.source.status === 'ok' ? 0 : 1
-  }
-  if (command === 'collect') {
-    const { values } = parseArgs({ args:tail, options:{out:string, limit:string, read:string, engine:string, 'max-chars':string, json:boolean} })
-    if (!values.out?.trim()) throw new Error('Expected --out DIR')
-    const result = await collectSources(input, values.out, {
-      limit:Number(values.limit ?? 8), read:Number(values.read ?? 0), engine:values.engine,
-      maxChars:Number(values['max-chars'] ?? 20_000)
-    }, request)
-    if (values.json) console.log(JSON.stringify(result, null, 2))
-    else console.log(result.status + ': ' + result.results.length + ' search excerpts; ' +
-      result.results.filter(row => row.bodyStatus === 'ok').length + ' page bodies; ' + join(resolve(values.out), 'index.md'))
-    return result.status === 'ok' ? 0 : 1
-  }
   if (command === 'yt-clip' || command === 'yt-frames') {
-    const options = { from:string, to:string, out:string, ...(command === 'yt-clip' ? {'max-height':string} : {fps:string, 'max-frames':string, sheet:boolean}) }
+    const options = { from:string, to:string, out:string, ...(command === 'yt-clip' ? {'max-height':string} : {fps:string, sheet:boolean}) }
     const { values } = parseArgs({ args:tail, options })
     if (!values.out || !values.from?.trim() || !values.to?.trim()) throw new Error('Expected --from, --to and --out')
     const start = Number(values.from), end = Number(values.to)
     if (command === 'yt-clip') await ytClip(input, start, end, values.out, Number(values['max-height'] ?? 720))
-    else {
-      const result = await ytFrames(input, start, end, values.out, Number(values.fps ?? 1), values.sheet ?? false, Number(values['max-frames'] ?? 96))
-      console.log(result.index + '\n' + result.manifest)
-    }
+    else await ytFrames(input, start, end, values.out, Number(values.fps ?? 1), values.sheet ?? false)
     return 0
   }
   let rows: Result[] | Cue[]
   let json = false
   if (command === 'web') {
     const { values } = parseArgs({args:tail, options:{limit:string, engine:string, json:boolean}})
-    rows = await webSearch(input, Number(values.limit ?? 8), values.engine, request)
+    rows = await webSearch(input, Number(values.limit ?? 8), values.engine)
     json = !!values.json
   } else if (command === 'yt-transcript') {
     const { values } = parseArgs({args:tail, options:{lang:string, find:string, context:string, json:boolean}})
@@ -499,7 +255,7 @@ export async function researchMain(args:string[], request:Requester = publicFetc
     const cues = await transcript(input, values.lang)
     rows = regex ? searchCues(cues, regex, context) : cues
     json = !!values.json
-  } else throw new Error('Expected web, read, collect, yt-transcript, yt-clip or yt-frames')
+  } else throw new Error('Expected web, yt-transcript, yt-clip or yt-frames')
   if (json) console.log(JSON.stringify(rows, null, 2))
   else for (const row of rows) console.log(Object.values(row).join('\t'))
   return 0

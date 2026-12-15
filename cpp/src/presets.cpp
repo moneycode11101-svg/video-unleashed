@@ -124,7 +124,7 @@ Artifact compile_verified(std::string_view source, const std::string& source_has
     const auto header = include / "vf_plugin.hpp";
     const auto bl_header = blend / "blend2d/blend2d.h";
     require(fs::is_regular_file(header) && fs::is_regular_file(bl_header), "Missing native plugin SDK headers");
-    const auto compiler_id = std::string(compiler) + "|plugin-v3|" + __VERSION__ + "|" + std::to_string(sizeof(void*));
+    const auto compiler_id = std::string(compiler) + "|plugin-v2|" + __VERSION__ + "|" + std::to_string(sizeof(void*));
     const auto cache = private_cache();
     const auto sdk = sha256(compiler_id + header.string() + sha256_file(header) + sha256_file(bl_header)
                           + std::to_string(static_cast<long long>(fs::last_write_time(header).time_since_epoch().count()))
@@ -199,9 +199,7 @@ public:
         const auto encoded = props.dump();
         VfFrameCtx fc{width, height, frame, length, fps, frame / fps, double(frame) / std::max(1, length - 1),
                       std::min(width / 1920.0, height / 1080.0), job.c_str(), fonts.c_str(), &props,
-                      art::number, art::string, art::color, art::quote, art::text, art::image, art::film,
-                      art::image_tinted};
-        art::ImageScope images;
+                      art::number, art::string, art::color, art::quote, art::text, art::image, art::film};
         BLContextCookie cookie{};
         require(ctx.save(cookie) == BL_SUCCESS, "Preset context save failed");
         try {
@@ -377,10 +375,7 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
     if (required.empty()) return sha256("");
     const auto index = read_json(root_ / "index.json");
     registry_schema(index);
-    // A new unrelated preset must not invalidate already rendered shots.
-    // Validate the registry, then fingerprint only the entries this draw uses.
-    json signature{{"schema", index.at("schema")}, {"runtime", index.at("runtime")},
-                   {"presets", json::object()}};
+    std::string signature = sha256(index.dump());
     std::map<std::string, std::string> sources;
     for (const auto& name : required) {
         const auto dir = root_ / name;
@@ -397,7 +392,7 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
                     "Registered preset binary changed: " + name);
         }
         sources[name] = read_source(dir / "part.cpp", digest);
-        signature["presets"][name] = {{"entry", entry}, {"meta", meta}, {"source_sha256", digest}};
+        signature += sha256(meta.dump()) + digest;
     }
     if (load) {
         std::map<std::string, std::shared_ptr<Module>> ready;
@@ -405,7 +400,7 @@ std::string PresetRegistry::inspect(const json& shots, bool load) {
             ready.emplace(name, std::make_shared<Module>(compile_verified(source, trust_.at(name))));
         modules_.swap(ready);
     }
-    return sha256(signature.dump());
+    return sha256(signature);
 }
 
 std::string PresetRegistry::validate(const json& shots) { return inspect(shots, false); }

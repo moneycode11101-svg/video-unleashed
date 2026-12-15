@@ -78,13 +78,10 @@ struct Image {
 Image load_rgb(const fs::path& path);
 Image resize_rgb(const Image& src, int width, int height);
 void save_jpg(const fs::path& path, const Image& image, int quality = 90);
-void save_png(const fs::path& path, const Image& image);
-fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
-                       const fs::path& path, int cols = 4, int tile_w = 320, int tile_h = 180,
-                       const fs::path& fonts_dir = {});
+void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
+                   const fs::path& path, int cols = 4, int tile_w = 320, int tile_h = 180);
 
 int render(const Args& args);
-int frames(const Args& args);
 int register_preset(const Args& args);
 int qa(const Args& args);
 int analyze(const Args& args);

@@ -23,19 +23,14 @@ void check_image(const Image& image) {
         throw std::invalid_argument("Image buffer size mismatch");
 }
 
-void collect_image(void* ctx, void* data, int n) {
+void collect_jpeg(void* ctx, void* data, int n) {
     auto& dst = *static_cast<std::vector<uint8_t>*>(ctx);
     auto* p = static_cast<uint8_t*>(data);
     dst.insert(dst.end(), p, p + n);
 }
 
-std::pair<BLFont, fs::path> sheet_font(const fs::path& fonts_dir) {
+BLFont sheet_font() {
     std::vector<fs::path> fonts;
-    if (!fonts_dir.empty()) {
-        const auto path = fs::absolute(fonts_dir) / "sans.ttf";
-        if (fs::is_regular_file(path))
-            fonts.push_back(asset_path({}, path));
-    }
     if (auto* dir = std::getenv("VU_FONTS_DIR")) fonts.emplace_back(fs::path(dir) / "sans.ttf");
     for (const auto* name : {"/System/Library/Fonts/AppleSDGothicNeo.ttc",
                              "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -47,7 +42,7 @@ std::pair<BLFont, fs::path> sheet_font(const fs::path& fonts_dir) {
         BLFontFace face;
         BLFont font;
         if (fs::is_regular_file(path) && !face.create_from_file(path.c_str(), BL_FILE_READ_MMAP_ENABLED) &&
-            !font.create_from_face(face, 15.5f)) return {std::move(font), path};
+            !font.create_from_face(face, 15.5f)) return font;
     }
     throw std::runtime_error("No sheet font found; set VU_FONTS_DIR with sans.ttf");
 }
@@ -122,22 +117,13 @@ Image resize_rgb(const Image& src, int width, int height) {
 void save_jpg(const fs::path& path, const Image& image, int quality) {
     check_image(image);
     std::vector<uint8_t> bytes;
-    if (!stbi_write_jpg_to_func(collect_image, &bytes, image.w, image.h, 3, image.rgb.data(), quality) ||
+    if (!stbi_write_jpg_to_func(collect_jpeg, &bytes, image.w, image.h, 3, image.rgb.data(), quality) ||
         bytes.size() < 4) throw std::runtime_error("Cannot encode JPEG");
     atomic_bytes(path, bytes.data(), bytes.size());
 }
 
-void save_png(const fs::path& path, const Image& image) {
-    check_image(image);
-    std::vector<uint8_t> bytes;
-    if (!stbi_write_png_to_func(collect_image, &bytes, image.w, image.h, 3,
-                                image.rgb.data(), image.w * 3) || bytes.size() < 8)
-        throw std::runtime_error("Cannot encode PNG");
-    atomic_bytes(path, bytes.data(), bytes.size());
-}
-
-fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
-                       const fs::path& path, int cols, int tile_w, int tile_h, const fs::path& fonts_dir) {
+void contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
+                   const fs::path& path, int cols, int tile_w, int tile_h) {
     if (tiles.empty() || tiles.size() != labels.size() || cols < 1 ||
         tile_w < 1 || tile_h < 1 || tiles.size() > 65535)
         throw std::invalid_argument("Invalid contact sheet layout");
@@ -147,7 +133,7 @@ fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
         throw std::invalid_argument("Contact sheet too large; increase sample interval");
     Image out(cols * tile_w, rows * (tile_h + 24));
     std::fill(out.rgb.begin(), out.rgb.end(), 17);
-    const auto [font, font_path] = sheet_font(fonts_dir);
+    const auto font = sheet_font();
     for (size_t i = 0; i < tiles.size(); ++i) {
         const auto& tile = tiles[i];
         check_image(tile);
@@ -165,6 +151,5 @@ fs::path contact_sheet(const std::vector<Image>& tiles, const Strings& labels,
         draw_label(out, x, y + tile_h, tile_w, labels[i], font);
     }
     save_jpg(path, out, 92);
-    return font_path;
 }
 }

@@ -1,8 +1,6 @@
 {
   "schema": "vf-rag-fewshots@1",
-  "usage": "Choose a case for the current visual decision, then inspect its referenced stills and context. Good/Bad labels describe the illustration's intended role, not a universal style rule or a measured outcome.",
-  "guide": "GUIDE.md",
-  "evidence_scope": "Four static illustrations. spoken_line is the caption printed in each image; no accompanying audio, motion sequence or comparative viewer evaluation is bundled. Numeric annotations are illustration content, not current benchmark results.",
+  "usage": "Retrieve the relevant Good/Bad entries by tag/situation and inspect both the image and its paired context before directing.",
   "examples": [
     {
       "id": "good-editorial-impact",
@@ -11,7 +9,7 @@
       "tags": ["hook", "myth-bust", "subtitle", "emphasis", "breathing-room"],
       "situation": "Opening hook or myth-busting beat rejecting a common misconception.",
       "spoken_line": "Give the model sharp tools, then get out of the way.",
-      "why": "The crossed-out central word makes rejection the dominant visual relationship. The caption sits apart from that action. This illustrates emphasis for the pictured slogan; reading speed and spoken synchronization were not measured."
+      "why": "Matte charcoal ground with wide breathing room, one single visual focal point (crimson tag + bold crossed-out word), and boxless white+black-stroke subtitles that stay effortless to read."
     },
     {
       "id": "good-editorial-data",
@@ -20,7 +18,7 @@
       "tags": ["data", "comparison", "ratio", "pictogram", "motion-graphic"],
       "situation": "Evidence or statistic beat comparing two numbers or a percentage.",
       "spoken_line": "Clean editorial visuals beat cluttered slides every time.",
-      "why": "Two labeled bars share a baseline, while a separate ten-figure pictogram presents another quantity. This is a layout reference: the pictured bar heights are not proportional to the 1.0x and 3.3x labels, so use the actual source values to construct a new chart."
+      "why": "Flat high-contrast bars and a minimal 10-figure pictogram directly on the dark ground — zero glowing borders, zero container cards, instant comprehension in under 1 second."
     },
     {
       "id": "bad-saas-slop",
@@ -29,7 +27,7 @@
       "tags": ["anti-pattern", "slop", "cards", "neon", "clutter", "subtitle-box"],
       "situation": "Explanatory beat turned into a generic AI dashboard slide.",
       "spoken_line": "Cramped glowing SaaS cards & boxy subtitles.",
-      "why": "Three equally prominent panels repeat generic bullet placeholders, offering several reading targets without a specific relationship to the caption. This illustrates competing emphasis in this explanatory beat; panels, bright colors and caption backgrounds can serve other briefs."
+      "why": "Neon cyan/magenta glassmorphism boxes, 15 unreadable bullet lines competing with narration, and a heavy rounded subtitle pill box that splits viewer attention."
     },
     {
       "id": "bad-shimmer-boil",
@@ -38,65 +36,7 @@
       "tags": ["anti-pattern", "artifact", "shimmer", "grain", "qa"],
       "situation": "Dark matte scene rendered with aggressive per-frame grain jumps.",
       "spoken_line": "vf qa catches frame-to-frame shimmer automatically (>= 3.5%).",
-      "why": "The left panel depicts subdued texture and the right depicts much finer noise. This side-by-side still cannot establish frame-to-frame shimmer, frequency, fatigue, or the result of a QA run.",
-      "label_scope": "The legacy bad label refers to the right panel. The image also contains a positive illustration on the left and a shared annotation below.",
-      "regions": [
-        {
-          "id": "calm",
-          "role": "positive-illustration",
-          "box": { "x": 0, "y": 0, "width": 640, "height": 600 },
-          "shows": "Left: CALM label and subdued texture."
-        },
-        {
-          "id": "boil",
-          "role": "negative-illustration",
-          "box": { "x": 640, "y": 0, "width": 640, "height": 600 },
-          "shows": "Right: BOIL label and fine noise."
-        },
-        {
-          "id": "caption",
-          "role": "annotation",
-          "box": { "x": 0, "y": 600, "width": 1280, "height": 120 },
-          "shows": "Shared QA caption; consult the current QA implementation for its actual measurement contract."
-        }
-      ]
-    }
-  ],
-  "region_coordinates": "Pixel rectangles in the original image; x/y are the top-left corner, width/height are extents.",
-  "cases": [
-    {
-      "id": "focus-contrast",
-      "kind": "contrast",
-      "question": "Which visual relationship should carry this line?",
-      "use_when": "Choosing the focus of an opening claim or explanatory beat.",
-      "comparison": "Cross-context illustrations with different captions and layouts; not a matched before/after or viewer-preference experiment.",
-      "members": [
-        { "example_id": "good-editorial-impact", "role": "positive-illustration" },
-        { "example_id": "bad-saas-slop", "role": "negative-illustration" }
-      ],
-      "context": "GUIDE.md#focus-contrast"
-    },
-    {
-      "id": "quantitative-single",
-      "kind": "single",
-      "question": "How will the viewer identify the compared quantities?",
-      "use_when": "Designing labels, a common baseline, or a pictogram for a quantitative claim.",
-      "comparison": "A single layout illustration with uncalibrated bar lengths; no matching rejected candidate or measured comprehension result.",
-      "members": [
-        { "example_id": "good-editorial-data", "role": "layout-reference" }
-      ],
-      "context": "GUIDE.md#quantitative-single"
-    },
-    {
-      "id": "texture-diagnostic",
-      "kind": "diagnostic",
-      "question": "Which texture difference needs investigation in the actual video?",
-      "use_when": "Investigating unintended texture variation in a rendered sequence.",
-      "comparison": "Two regions of one static illustration; the printed percentages and frequency are not temporal measurements supplied with this case.",
-      "members": [
-        { "example_id": "bad-shimmer-boil", "role": "mixed-illustration", "regions": ["calm", "boil", "caption"] }
-      ],
-      "context": "GUIDE.md#texture-diagnostic"
+      "why": "High-frequency 60Hz boiling grain (14.3% frame diff) creates fatiguing compression noise on dark backgrounds compared to calm 0.04% temporal stability."
     }
   ]
 }

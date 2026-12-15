@@ -80,25 +80,11 @@ test('one DNS resolution pins the address while keeping the TLS hostname', async
   const calls = transport(t, [{ headers: { 'content-type': 'application/json', 'set-cookie': 'ignored' }, data: [Buffer.from('{"ok":'), Buffer.from('true}')] }])
   const reply = await publicFetch(origin + '/result?lang=ko')
   assert.deepEqual(await reply.json(), { ok: true })
-  assert.equal(reply.url, origin + '/result?lang=ko')
-  assert.equal(reply.redirected, false)
   assert.equal(calls[0].address, ip)
   assert.equal(calls[0].url, origin + '/result?lang=ko')
   assert.equal(calls[0].headers.cookie, undefined)
   assert.equal(reply.headers.get('set-cookie'), null)
   assert.equal(lookups, 1)
-})
-
-test('buffered public responses retain the validated final URL for source provenance', async t => {
-  t.mock.method(dns, 'lookup', async () => publicAnswer)
-  transport(t, [
-    { code:302, headers:{ location:'/article#section' } },
-    { headers:{ 'content-type':'text/plain' }, data:[Buffer.from('article')] }
-  ])
-  const response = await publicFetch(origin + '/start')
-  assert.equal(response.url, origin + '/article')
-  assert.equal(response.redirected, true)
-  assert.equal(await response.text(), 'article')
 })
 
 test('every redirect is revalidated, including relative redirects and re-resolution', async t => {

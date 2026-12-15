@@ -39,10 +39,9 @@ struct Pages {
     int cols = 4, page_size = 16, size = 0;
     Strings files, labels;
     std::vector<Image> frames;
-    fs::path fonts_dir, used_font;
 
-    Pages(fs::path dir, std::string name, int columns = 4, int limit = 16, fs::path fonts = {})
-        : root(std::move(dir)), prefix(std::move(name)), cols(columns), page_size(limit), fonts_dir(std::move(fonts)) {}
+    Pages(fs::path dir, std::string name, int columns = 4, int limit = 16)
+        : root(std::move(dir)), prefix(std::move(name)), cols(columns), page_size(limit) {}
 
     void push(const Image& image, std::string label) {
         frames.push_back(image);
@@ -55,7 +54,7 @@ struct Pages {
         if (frames.empty()) return;
         const auto suffix = files.empty() && prefix == "cutsheet" ? "" : "_p" + std::to_string(files.size() + 1);
         const auto name = prefix + suffix + ".jpg";
-        used_font = contact_sheet(frames, labels, root / name, cols, frames.front().w, frames.front().h, fonts_dir);
+        contact_sheet(frames, labels, root / name, cols, frames.front().w, frames.front().h);
         files.push_back(name);
         frames.clear();
         labels.clear();
@@ -131,12 +130,12 @@ struct MotionPages {
     int rate;
     std::vector<StripWindow> windows;
     std::vector<Pages> pages;
-    MotionPages(int fps, const fs::path& dir, const json& shots, double duration, const fs::path& fonts) : rate(fps) {
+    MotionPages(int fps, const fs::path& dir, const json& shots, double duration) : rate(fps) {
         if (!rate) return;
         fs::create_directory(dir);
         windows = windows_for(shots, duration);
         for (size_t i = 0; i < windows.size(); ++i)
-            pages.emplace_back(dir, "motion_" + stamp(int(i) + 1, 2), 6, rate, fonts);
+            pages.emplace_back(dir, "motion_" + stamp(int(i) + 1, 2), 6, rate);
     }
 
     void push(const Image& image, int index, double t) {
@@ -390,8 +389,7 @@ double audio_duration(const fs::path& wav) {
     throw std::runtime_error("Missing wave data");
 }
 
-json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& project_file, int strips,
-                   const fs::path& fonts) {
+json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& project_file, int strips) {
     const double start = now_sec();
     const auto info = json::parse(capture({"ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
         "-show_entries", "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,time_base,duration,start_time,nb_frames:format=duration",
@@ -431,13 +429,12 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
     const int expected_count = int(std::lround(intended * expected_fps));
     const auto bundle = root / "qa_bundle";
     fs::create_directory(bundle);
-    Pages board(root, "cutsheet", std::min(4, int(targets.size())), 16, fonts),
-          strip(root, "strip", 4, 16, fonts), sheets(bundle, "frames_2fps", 4, 16, fonts);
-    MotionPages motion_pages(strips, root / "motion", shots, duration, fonts);
+    Pages board(root, "cutsheet", std::min(4, int(targets.size()))), strip(root, "strip"), sheets(bundle, "frames_2fps");
+    MotionPages motion_pages(strips, root / "motion", shots, duration);
     const double scale = 384.0 / std::max(width, height);
     const int w = std::max(2, 2 * int(std::round(width * scale / 2)));
     const int h = std::max(2, 2 * int(std::round(height * scale / 2)));
-    outputs::Scratch metadata_dir(fs::temp_directory_path());
+    outputs::Scratch metadata_dir(fs::path("/tmp"));
     const auto metadata = metadata_dir.path() / "metrics";
     const auto filters = "scale=" + std::to_string(w) + ":" + std::to_string(h) +
         ":flags=area,format=yuv420p,scdet=threshold=12,signalstats,metadata=mode=print:file=" + metadata.string() + ":direct=1";
@@ -528,7 +525,6 @@ json inspect_movie(const fs::path& video, const fs::path& root, const fs::path& 
         {"short_scenes", scenes.short_scenes}, {"flashes", scenes.flashes}, {"motion_per_sec", motion.rows},
         {"effective_fps", motion.total_changed / duration}, {"black_frames", scenes.black_frames},
         {"black_ratio", scenes.black_sec / duration}, {"black_sec", scenes.black_sec}, {"pts_gaps", gaps},
-        {"font", board.used_font.filename().string()},
         {"shot_count", board.size}, {"contact_pages", board.files}, {"strip_samples", strip.size},
         {"strip_pages", strip.files}, {"bundle_samples", sheets.size}, {"bundle_pages", sheets.files},
         {"motion_strips", pages}, {"max_static_hold_sec", still.longest}, {"max_shimmer_pct", motion.max_shimmer},
@@ -571,7 +567,7 @@ int qa(const Args& args) {
         if (!strips && args.has("motion-dir")) throw std::invalid_argument("--motion-dir requires --motion-strips");
         const fs::path motion = args.get("motion-dir", (out.parent_path() / ("motion_" + std::to_string(strips) + "fps")).string());
         outputs::Scratch working(out);
-        result = inspect_movie(video, working.path(), project, strips, fs::path(args.get("fonts")));
+        result = inspect_movie(video, working.path(), project, strips);
         publish_evidence(working.path(), out, motion, {video, project});
         code = result.at("defects").empty() ? 0 : 2;
     } catch (const std::exception& error) {

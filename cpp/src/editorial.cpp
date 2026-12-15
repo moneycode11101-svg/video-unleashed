@@ -1,8 +1,5 @@
 #include "render_detail.hpp"
-#include "vf_outputs.hpp"
-#include "box_blur.hpp"
 
-#include <cstring>
 #include <numbers>
 
 namespace vf::scene {
@@ -34,12 +31,13 @@ void segment(BLContext& ctx, const BLImage& image, BLRect rect, XY focus, double
 }
 
 void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& shot) {
+    auto mode = shot.value("bg_mode", "editorial");
     if (shot.contains("bg") && shot.at("bg").is_string()) {
         ctx.save();
         ctx.set_comp_op(BL_COMP_OP_SRC_COPY);
         check(ctx.fill_all(color(shot.at("bg"))), "Initialize background");
         ctx.restore();
-    } else if (uses_backdrop(shot)) {
+    } else if (mode == "editorial" || mode == "paper") {
         double angle = 2 * std::numbers::pi * frame.tick / (24 * p.fps);
         double dx = .008 * p.w * std::cos(angle);
         double dy = .009 * p.h * std::sin(angle);
@@ -57,41 +55,8 @@ void backdrop(BLContext& ctx, const Project& p, const Frame& frame, const json& 
     }
 }
 
-bool is_still_src(const json& shot) {
-    if (!shot.contains("src") || !shot.at("src").is_string())
-        return false;
-    auto ext = outputs::lower_ext(fs::path(shot.at("src").get<std::string>()));
-    return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp" ||
-           ext == ".webp" || ext == ".avif" || ext == ".tif" || ext == ".tiff";
-}
-
-void grade_pixels(BLImage& target) {
-    BLImageData data{};
-    if (target.make_mutable(&data) != BL_SUCCESS)
-        return;
-    constexpr double sat = .88, c = 1.04, b = .5 * (1. - c) * 255.;
-    constexpr double m00 = (.2126 * (1. - sat) + sat) * c, m01 = .7152 * (1. - sat) * c, m02 = .0722 * (1. - sat) * c;
-    constexpr double m10 = .2126 * (1. - sat) * c, m11 = (.7152 * (1. - sat) + sat) * c, m12 = .0722 * (1. - sat) * c;
-    constexpr double m20 = .2126 * (1. - sat) * c, m21 = .7152 * (1. - sat) * c, m22 = (.0722 * (1. - sat) + sat) * c;
-    for (int y = 0; y < data.size.h; ++y) {
-        auto* row = static_cast<uint8_t*>(data.pixel_data) + y * data.stride;
-        for (int x = 0; x < data.size.w; ++x) {
-            uint8_t* px = row + x * 4;
-            double bv = px[0], gv = px[1], rv = px[2];
-            int nr = std::clamp(int(std::lround(m00 * rv + m01 * gv + m02 * bv + b)), 0, 255);
-            int ng = std::clamp(int(std::lround(m10 * rv + m11 * gv + m12 * bv + b)), 0, 255);
-            int nb = std::clamp(int(std::lround(m20 * rv + m21 * gv + m22 * bv + b)), 0, 255);
-            px[0] = uint8_t(nb);
-            px[1] = uint8_t(ng);
-            px[2] = uint8_t(nr);
-        }
-    }
-}
-
-void grade(BLContext& ctx, BLImage& target, const json& shot, const BLRect& full) {
-    const auto& kind = shot.at("type");
-    bool default_grade = (kind == "video" || kind == "full") && !is_still_src(shot);
-    auto style = shot.value("grade", default_grade ? "editorial_broll" : "none");
+void grade(BLContext& ctx, const json& shot, const BLRect& full) {
+    auto style = shot.value("grade", shot.at("type") == "video" ? "editorial_broll" : "none");
     if (style != "editorial_broll")
         return;
     ctx.save();
@@ -100,11 +65,9 @@ void grade(BLContext& ctx, BLImage& target, const json& shot, const BLRect& full
     ctx.set_comp_op(BL_COMP_OP_DARKEN);
     ctx.fill_rect(full, BLRgba32(0x730d0a06));
     ctx.restore();
-    check(ctx.flush(BL_CONTEXT_FLUSH_SYNC), "Flush before grade");
-    grade_pixels(target);
 }
 
-void draw_media(BLContext& ctx, BLImage& target, const Project& p, const Frame& frame, int i, int n) {
+void draw_media(BLContext& ctx, const Project& p, const Frame& frame, int i, int n) {
     const auto& shot = *frame.shot;
     const auto& kind = shot.at("type");
     double w = p.w, h = p.h;
@@ -197,23 +160,21 @@ void draw_media(BLContext& ctx, BLImage& target, const Project& p, const Frame& 
     } else {
         double z0 = shot.value("_z0", 1.), z1 = shot.value("_z1", 1.);
         double zoom = z0 + (z1 - z0) * k;
-        double sigma = (shot.value("scrim", "") == "blur" || shot.value("blur", 0.) > 0)
-            ? std::clamp(shot.value("blur", 30.) * u, 0., 300.) : 0.;
-        if (sigma > .1) {
-            BLImage media_layer(p.w, p.h, BL_FORMAT_PRGB32);
-            BLContext mctx;
-            check(mctx.begin(media_layer), "Begin blur layer");
-            mctx.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
-            mctx.clear_all();
-            segment(mctx, image, full, focus, zoom, contain);
-            grade(mctx, media_layer, shot, full);
-            check(mctx.end(), "Finish blur layer");
-            blur_image(media_layer, sigma);
-            check(ctx.blit_image(BLPointI(0, 0), media_layer), "Composite blurred media");
+        if (shot.value("scrim", "") == "blur" || shot.value("blur", 0.) > 0) {
+            double sigma = std::clamp(shot.value("blur", 30.) * u, 1., 300.);
+            int tw = std::max(2, int(w / (sigma * 1.75)));
+            int th = std::max(2, int(h / (sigma * 1.75)));
+            BLImage soft(tw, th, BL_FORMAT_PRGB32);
+            BLContext shrink(soft);
+            shrink.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
+            shrink.fill_all(BLRgba32(0xff101012));
+            segment(shrink, image, BLRect(0, 0, tw, th), focus, zoom, contain);
+            check(shrink.end(), "Downsample scrim");
+            ctx.blit_image(full, soft);
         } else {
             segment(ctx, image, full, focus, zoom, contain);
-            grade(ctx, target, shot, full);
         }
+        grade(ctx, shot, full);
     }
 }
 
@@ -251,74 +212,32 @@ void accents(BLContext& ctx, const json& shot, double w, double h) {
 }
 }
 
-void blur_image(BLImage& target, double sigma) {
-    if (!(sigma > 0.2))
-        return;
-    int w = target.width(), h = target.height();
-    if (w <= 1 || h <= 1)
-        return;
-    if (sigma >= 8.0 && w >= 160 && h >= 90) {
-        int hw = std::max(2, w / 2), hh = std::max(2, h / 2);
-        BLImage half;
-        check(BLImage::scale(half, target, BLSizeI(hw, hh), BL_IMAGE_SCALE_FILTER_BILINEAR), "Downscale blur");
-        BLImageData hd{};
-        check(half.make_mutable(&hd), "Mutate half blur");
-        detail::box_blur_rgba(static_cast<uint8_t*>(hd.pixel_data), hd.size.w, hd.size.h, hd.stride, sigma * 0.5);
-        BLImage up;
-        check(BLImage::scale(up, half, BLSizeI(w, h), BL_IMAGE_SCALE_FILTER_BILINEAR), "Upscale blur");
-        target = std::move(up);
-        return;
-    }
-    BLImageData data{};
-    check(target.make_mutable(&data), "Mutate blur");
-    detail::box_blur_rgba(static_cast<uint8_t*>(data.pixel_data), data.size.w, data.size.h, data.stride, sigma);
-}
-
-bool uses_backdrop(const json& shot) {
-    if (shot.contains("bg") && shot.at("bg").is_string()) return false;
-    const auto mode = shot.value("bg_mode", "editorial");
-    return mode == "editorial" || mode == "paper";
-}
-
-double grain_alpha(const json& shot) {
-    const auto& kind = shot.at("type");
-    const bool enabled = (kind == "video" || kind == "full" || kind == "image") && shot.contains("src");
-    return shot.value("grain_alpha", enabled ? .06 : 0.);
-}
-
 void prepare_background(Project& p) {
-    const auto& shots = p.data.at("shots");
-    const bool procedural = p.bg_video.empty() && std::any_of(shots.begin(), shots.end(), [&](const json& shot) {
-        return uses_backdrop(shots.at(shot.at("_anchor").get<size_t>()));
-    });
-    p.background.reset();
-    if (procedural) {
-        check(p.background.create(p.w, p.h, BL_FORMAT_PRGB32), "Allocate matte");
-        BLImageData data{};
-        check(p.background.make_mutable(&data), "Access matte");
-        uint32_t seed = 2026;
-        auto random = [&] {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            return double(seed & 65535) / 65535 - .5;
-        };
-        int nx = p.w / 12 + 2, ny = p.h / 12 + 2;
-        std::vector<double> notes(nx * ny);
-        for (auto& v : notes)
-            v = (random() + random() + random()) * 8.;
-        for (int y = 0; y < p.h; ++y) {
-            auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(data.pixel_data) + data.stride * y);
-            double dy = y * 2.0 / (p.h - 1) - 1.;
-            for (int x = 0; x < p.w; ++x) {
-                int i = (y / 12) * nx + x / 12;
-                double fx = (x % 12) / 12., fy = (y % 12) / 12.;
-                double grain = std::lerp(std::lerp(notes[i], notes[i + 1], fx),
-                                         std::lerp(notes[i + nx], notes[i + nx + 1], fx), fy);
-                double dx = x * 2.0 / (p.w - 1) - 1.;
-                int level = int(std::lround(24 + grain + 7.6 * random() - 6.5 * (dx * dx + dy * dy)));
-                row[x] = 0xff000002u + 0x010101u * std::clamp(level, 8, 52);
-            }
+    check(p.background.create(p.w, p.h, BL_FORMAT_PRGB32), "Allocate matte");
+    BLImageData data{};
+    check(p.background.make_mutable(&data), "Access matte");
+    uint32_t seed = 2026;
+    auto random = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return double(seed & 65535) / 65535 - .5;
+    };
+    int nx = p.w / 12 + 2, ny = p.h / 12 + 2;
+    std::vector<double> notes(nx * ny);
+    for (auto& v : notes)
+        v = (random() + random() + random()) * 8.;
+    for (int y = 0; y < p.h; ++y) {
+        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(data.pixel_data) + data.stride * y);
+        double dy = y * 2.0 / (p.h - 1) - 1.;
+        for (int x = 0; x < p.w; ++x) {
+            int i = (y / 12) * nx + x / 12;
+            double fx = (x % 12) / 12., fy = (y % 12) / 12.;
+            double grain = std::lerp(std::lerp(notes[i], notes[i + 1], fx),
+                                     std::lerp(notes[i + nx], notes[i + nx + 1], fx), fy);
+            double dx = x * 2.0 / (p.w - 1) - 1.;
+            int level = int(std::lround(24 + grain + 7.6 * random() - 6.5 * (dx * dx + dy * dy)));
+            row[x] = 0xff000002u + 0x010101u * std::clamp(level, 8, 52);
         }
     }
     double x = p.w / 2., y = p.h / 2.;
@@ -337,8 +256,8 @@ void compose(const Project& p, const Frame& frame, BLImage& target) {
     check(ctx.begin(target), "Begin frame");
     ctx.set_pattern_quality(BL_PATTERN_QUALITY_BILINEAR);
     backdrop(ctx, p, frame, shot);
-    draw_media(ctx, target, p, frame, i, n);
-    const auto grain = grain_alpha(shot);
+    draw_media(ctx, p, frame, i, n);
+    auto grain = shot.value("grain_alpha", shot.contains("src") ? .06 : 0.);
     if (frame.grain && grain > 0) {
         ctx.save();
         ctx.set_global_alpha(fraction(grain));

@@ -72,16 +72,12 @@ test('yt-dlp mock handles transcript, precise sections and a real local FFmpeg f
   cpSync(join(root, 'ts/src'), path('isolated/src'), { recursive: true })
   symlinkSync(process.execPath, path('node'))
   const ffmpeg = (process.env.PATH ?? '').split(delimiter).map(name => join(name, 'ffmpeg')).find(name => existsSync(name))
-  const ffprobe = (process.env.PATH ?? '').split(delimiter).map(name => join(name, 'ffprobe')).find(name => existsSync(name))
   assert.ok(ffmpeg)
-  assert.ok(ffprobe)
   symlinkSync(ffmpeg, path('ffmpeg'))
-  symlinkSync(ffprobe, path('ffprobe'))
   run(process.execPath, [path('isolated/src/cli.ts'), 'research', 'yt-frames', id, '--from', '0', '--to',
     '0.6', '--fps', '5', '--out', path('frames'), '--sheet'], 0, { PATH: dir })
   assert.equal(readdirSync(path('frames')).filter(name => name.startsWith('frame-')).length, 3)
   assert.equal(readFileSync(path('frames/frames.jpg')).readUInt16BE(), 0xffd8)
-  assert.equal(read(path('frames/inspect.json')).schema, 'vf-inspect@1')
 })
 
 test('DDG and Google CSE provider selection, decoding, filtering and errors are offline', async () => {

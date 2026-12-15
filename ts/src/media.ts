@@ -65,23 +65,21 @@ export async function requestJson(url: URL, request: Requester) {
 }
 
 export async function parallel<T, U>(items: T[], limit: number, operation: (item:T, index:number) => Promise<U>) {
-  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid parallelism')
   const outputs = new Array<U>(items.length)
   let cursor = 0
-  let failed = false
   let failure: unknown
   const queue = async () => {
-    while (!failed && cursor < items.length) {
+    while (!failure && cursor < items.length) {
       const i = cursor++
       try {
         outputs[i] = await operation(items[i], i)
       } catch (err) {
-        if (!failed) { failed = true; failure = err }
+        failure ??= err
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(items.length, limit) }, () => queue()))
-  if (failed) throw failure
+  if (failure) throw failure
   return outputs
 }
 
@@ -184,31 +182,21 @@ async function tileFallback(tiles: Tile[], out: string, dir: string, cols: numbe
     '-frames:v', '1', '-q:v', '2', '-update', '1', out])
 }
 
-export async function contactSheet(tiles: Tile[], output: string, options: { native?: boolean } = {}) {
+export async function contactSheet(tiles: Tile[], output: string) {
   if (!tiles.length || tiles.length > 200) throw new Error('Sheet requires 1..200 entries')
   if (!/^\.jpe?g$/i.test(extname(output))) throw new Error('Expected a JPEG sheet path')
   const out = resolve(output)
   await mkdir(dirname(out), { recursive: true })
-  const core = options.native === false ? undefined : resolveCore()
+  const core = resolveCore()
   const cols = Math.min(4, tiles.length)
   await temporary(async dir => {
     const rendered = join(dir, 'sheet.jpg')
     if (core) {
-      // Copy each exact source only once; keep a private snapshot rather than
-      // hard-linking a mutable input. Limit outstanding disk copies and wait
-      // for in-flight operations before the temporary directory is cleaned up.
-      const names = new Map<string, string>()
-      for (const tile of tiles) {
-        if (tile.path && !names.has(tile.path))
-          names.set(tile.path, 'item-' + names.size + extname(tile.path))
-      }
-      await parallel([...names], 4, async ([source, name]) => {
-        await copyFile(source, join(dir, name))
-      })
-      const items = tiles.map(tile => {
-        const local_path = tile.path ? names.get(tile.path) : undefined
+      const items = await Promise.all(tiles.map(async (tile, index) => {
+        const local_path = tile.path ? 'item-' + index + extname(tile.path) : undefined
+        if (tile.path && local_path) await copyFile(tile.path, join(dir, local_path))
         return { local_path, url: local_path ? undefined : tile.url, label: tile.label, license: tile.license }
-      })
+      }))
       const manifest = join(dir, 'items.json')
       await writeFile(manifest, JSON.stringify({items}))
       await execute(core, ['sheet', '--manifest', manifest, '--out', rendered, '--cols', String(cols)])

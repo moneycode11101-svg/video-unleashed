@@ -1,9 +1,20 @@
 #include "vf.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
-#include <cstdlib>
+#include <fcntl.h>
+#include <spawn.h>
 #include <stb_image.h>
 #include <stb_image_write.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
+
+extern char** environ;
 
 namespace {
 using namespace vf;
@@ -164,8 +175,8 @@ const std::array<std::string, 6> starters = {
     "tv_open", "red_label", "picto", "headline_x", "quote_line", "brush_title"
 };
 
-std::string pin(const fs::path& base, const std::string& name) {
-    const auto src = base / name / "part.cpp";
+std::string pin(const fs::path& base, const std::string& name, const std::string& ext) {
+    const auto src = base / name / ("part." + ext);
     auto digest = read_json(base / "index.json").at("presets").at(name).at("sha256").get<std::string>();
     check(sha256_file(src) == digest, "Unreviewed starter: " + name);
     return digest;
@@ -180,13 +191,16 @@ struct Fixture {
             exe(std::move(binary)), repo(std::move(root)), dir(std::move(out)),
             project(dir / "project.json"), registry(dir / "registry") {}
 
-    void setup() {
+    void setup(bool all) {
         const auto base = repo / "presets" / "cpp";
-        expect({exe, "register-preset", "--name", "headline_x", "--part", base / "headline_x" / "part.cpp",
-                "--trust-sha256", std::string(64, '0'), "--presets-dir", registry}, 1);
-        check(!fs::exists(registry / "index.json"), "Hash failure wrote registry");
+        if (all) {
+            expect({exe, "register-preset", "--name", "headline_x", "--part", base / "headline_x" / "part.cpp",
+                    "--trust-sha256", std::string(64, '0'), "--presets-dir", registry}, 1);
+            check(!fs::exists(registry / "index.json"), "Hash failure wrote registry");
+        }
         for (const auto& name : starters) {
-            const auto digest = pin(base, name);
+            if (!all && name != "headline_x") continue;
+            const auto digest = pin(base, name, "cpp");
             const auto props = dir / (name + ".json");
             write_json(props, read_json(base / name / "meta.json").value("test_props", json::object()));
             expect({exe, "register-preset", "--name", name, "--part", base / name / "part.cpp",
@@ -218,13 +232,21 @@ struct Fixture {
         write_json(project, spec);
     }
 
-    void render_test(const fs::path& out) const {
-        const Strings cmd{exe, "render", "--project", project, "--out", out, "--encoder", "auto",
-                          "--workers", "2", "--presets-dir", registry, "--trust-preset", binding};
-        auto denied = cmd;
-        denied.back() = "headline_x=" + std::string(64, '0');
-        expect(denied, 1);
-        check(!fs::exists(out / "final.mp4"), "Untrusted render produced output");
+    Strings render_cmd(const fs::path& out, bool native, const std::string& encoder) const {
+        const auto presets = native ? registry : repo / "presets";
+        auto trust = native ? binding : "headline_x=" + pin(presets, "headline_x", "py");
+        return {native ? exe : (repo / "bin" / "vf").string(), "render", "--project", project, "--out", out,
+                "--encoder", encoder, "--workers", "2", "--presets-dir", presets, "--trust-preset", trust};
+    }
+
+    void render_test(const fs::path& out, bool auto_encoder) const {
+        const auto cmd = render_cmd(out, true, auto_encoder ? "auto" : "libx264");
+        if (auto_encoder) {
+            auto denied = cmd;
+            denied.back() = "headline_x=" + std::string(64, '0');
+            expect(denied, 1);
+            check(!fs::exists(out / "final.mp4"), "Untrusted render produced output");
+        }
         expect(cmd);
         auto info = probe(out / "final.mp4");
         check(info.width == 1280 && info.height == 720 && info.fps == 30 && info.frames == 90 && info.audio &&
@@ -234,8 +256,7 @@ struct Fixture {
             check(data.at(key).is_number() && data.at(key).get<double>() > 0, std::string("Missing timing: ") + key);
         check(data.at("verified_video_packets") == 90 && data.at("total_frames") == 90 &&
               data.at("duration_sec") == 3 && data.at("workers") == 2 &&
-              (data.at("encoder") == "libx264" || data.at("encoder") == "h264_videotoolbox" ||
-               data.at("encoder") == "h264_nvenc"), "Telemetry values");
+              (data.at("encoder") == "libx264" || data.at("encoder") == "h264_videotoolbox"), "Telemetry values");
     }
 
     void positive_qa(const fs::path& movie) const {
@@ -245,26 +266,6 @@ struct Fixture {
         check(metrics.at("status") == "PASS" && metrics.at("defects") == json::array() &&
               metrics.at("total_frames") == 90 && metrics.at("max_shimmer_pct").get<double>() < 3.5, "QA contract");
         jpeg(out / "cutsheet.jpg");
-        const auto positional = dir / "pass-positional";
-        const auto fonts = dir / "qa-fonts";
-        fs::create_directories(fonts);
-        std::vector<fs::path> font_candidates;
-        if (const char* env = std::getenv("VU_FONTS_DIR"))
-            font_candidates.emplace_back(fs::path(env) / "sans.ttf");
-        for (const char* font : {"/System/Library/Fonts/AppleSDGothicNeo.ttc",
-                                "/System/Library/Fonts/Supplemental/Arial.ttf",
-                                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-                                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                                "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"})
-            font_candidates.emplace_back(font);
-        auto candidate = std::find_if(font_candidates.begin(), font_candidates.end(),
-                                      [](const auto& font) { return fs::is_regular_file(font); });
-        check(candidate != font_candidates.end(), "QA font fixture unavailable");
-        fs::copy_file(*candidate, fonts / "sans.ttf");
-        expect({exe, "qa", movie, "--project", project, "--out", positional, "--fonts", fonts});
-        const auto alternate = read_json(positional / "qa_report.json");
-        check(alternate.at("total_frames") == 90 && alternate.at("font") == "sans.ttf",
-              "Positional QA/custom font telemetry");
         expect({exe, "analyze", "cutsheet", movie, "--out", dir / "render-cuts"});
         expect({exe, "analyze", "stutter", movie, "--json"});
         expect({exe, "analyze", "motion", movie, "--from", "0", "--to", "90", "--mode", "luma", "--fit", "--json"});
@@ -332,6 +333,115 @@ extern "C" void vf_render_frame(BLContext* ctx, const VfFrameCtx*, const char*) 
     }
 };
 
+uint64_t resident_bytes(pid_t pid) {
+#ifdef __APPLE__
+    proc_taskinfo info{};
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)) != sizeof(info)) return 0;
+    uint64_t total = info.pti_resident_size;
+    std::array<pid_t, 64> children{};
+    const int n = proc_listpids(PROC_PPID_ONLY, pid, children.data(), sizeof(children));
+    for (int i = 0; i < n / int(sizeof(pid_t)); ++i)
+        if (children[i] > 0 && children[i] != pid) total += resident_bytes(children[i]);
+    return total;
+#else
+    const fs::path base = fs::path("/proc") / std::to_string(pid);
+    uint64_t pages, rss;
+    if (!(std::ifstream(base / "statm") >> pages >> rss)) return 0;
+    uint64_t total = rss * sysconf(_SC_PAGESIZE);
+    std::error_code ec;
+    for (fs::directory_iterator it(base / "task", ec), end; it != end && !ec; it.increment(ec)) {
+        std::ifstream children(it->path() / "children");
+        pid_t child;
+        while (children >> child) total += resident_bytes(child);
+    }
+    return total;
+#endif
+}
+
+json measure(Strings cmd, const fs::path& log) {
+    std::vector<char*> args;
+    for (auto& arg : cmd) args.push_back(arg.data());
+    args.push_back(nullptr);
+    posix_spawn_file_actions_t io;
+    check(!posix_spawn_file_actions_init(&io), "Spawn creation");
+    const int redirection = posix_spawn_file_actions_addopen(&io, STDOUT_FILENO, log.c_str(),
+                                                             O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    pid_t pid = -1;
+    const double start = now_sec();
+    const auto rc = redirection ? redirection : posix_spawnp(&pid, args[0], &io, nullptr, args.data(), environ);
+    posix_spawn_file_actions_destroy(&io);
+    check(rc == 0, "Cannot run " + cmd.front());
+    uint64_t peak = 0;
+    std::jthread sampler([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            peak = std::max(peak, resident_bytes(pid));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    int status = 0;
+    rusage usage{};
+    pid_t done;
+    do done = wait4(pid, &status, 0, &usage); while (done < 0 && errno == EINTR);
+    const double elapsed = now_sec() - start;
+    sampler.request_stop();
+    sampler.join();
+    check(done == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "Benchmark did not exit 0: " + log.filename().string());
+#ifdef __APPLE__
+    constexpr double unit = 1048576.;
+#else
+    constexpr double unit = 1024.;
+#endif
+    return {{"wall_sec", elapsed}, {"wait4_rss_mib", usage.ru_maxrss / unit},
+            {"sampled_tree_rss_mib", peak ? json(peak / 1048576.) : json(nullptr)}};
+}
+
+void benchmark(const Fixture& fixture, int runs) {
+    auto reference = fixture.dir / "reference";
+    fixture.render_test(reference, false);
+    auto video = reference / "final.mp4";
+    json output{{"runs", runs}, {"project_sha256", sha256_file(fixture.project)}, {"video_sha256", sha256_file(video)},
+                {"sample_period_ms", 5}, {"trials", json::array()}};
+    for (int i = 0; i < runs; ++i) {
+        for (int order = 0; order < 2; ++order) {
+            const bool native = (i + order) % 2 != 0;
+            const std::string engine = native ? "cpp" : "python";
+            auto base = fixture.dir / (engine + "-" + std::to_string(i + 1));
+            fs::create_directory(base);
+            const std::string exe = native ? fixture.exe : (fixture.repo / "bin" / "vf").string();
+            auto record = [&](const std::string& name, Strings cmd) {
+                auto trial = measure(std::move(cmd), base / (name + ".log"));
+                trial["engine"] = engine;
+                trial["command"] = name;
+                trial["trial"] = i + 1;
+                if (name == "render") {
+                    auto timing = read_json(base / "render" / "telemetry.json");
+                    check(timing.at("verified_video_packets") == 90 && timing.at("encoder") == "libx264" &&
+                          timing.at("workers") == 2, "Mismatched render parameters");
+                    for (const auto* key : {"render_sec", "effective_fps", "mux_sec", "total_sec", "output_bytes"})
+                        trial[key] = timing.at(key);
+                } else if (name == "qa") {
+                    auto report = read_json(base / "qa" / "qa_report.json");
+                    check(report.at("status") == "PASS" && report.at("total_frames") == 90, "Benchmark QA");
+                    trial["max_shimmer_pct"] = report.at("max_shimmer_pct");
+                }
+                output.at("trials").push_back(trial);
+                std::cout << trial.dump() << std::endl;
+            };
+            record("render", fixture.render_cmd(base / "render", native, "libx264"));
+            record("qa", {exe, "qa", "--video", video, "--out", base / "qa", "--project", fixture.project});
+            record("cutsheet", {exe, "analyze", "cutsheet", video, "--out", base / "cuts", "--every", "0.5"});
+            record("stutter", {exe, "analyze", "stutter", video, "--json"});
+            record("motion", {exe, "analyze", "motion", video, "--mode", "luma", "--from", "0",
+                              "--to", "90", "--fit", "--json"});
+            check(read_json(base / "motion.log").at("frames").size() == 90 &&
+                  read_json(base / "stutter.log").at("per_second").size() == 3,
+                  "Mismatched analysis sample count");
+            write_json(fixture.dir / "trials.json", output);
+        }
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -339,29 +449,39 @@ int main(int argc, char** argv) {
     try {
         const auto build = fs::canonical(argv[0]).parent_path().parent_path();
         fs::path repo = fs::current_path();
+        int runs = 0;
         bool keep = false;
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             if (arg == "--keep") keep = true;
             else if (arg == "--repo" && i + 1 < argc) repo = fs::canonical(argv[++i]);
-            else throw std::runtime_error("Expected [--repo DIR] [--keep]");
+            else if (arg == "--benchmark" && i + 1 < argc) {
+                runs = std::stoi(argv[++i]);
+                check(runs >= 1 && runs <= 100, "Specify 1..100 benchmark trials");
+            } else throw std::runtime_error("Expected [--repo DIR] [--benchmark N] [--keep]");
         }
         auto name = (build / "tests" / "fixture-XXXXXX").string();
         check(mkdtemp(name.data()) != nullptr, "Cannot create fixture");
         std::cout << "fixture=" << name << std::endl;
         Fixture fixture((build / "vf-core").string(), repo, name);
-        cutout_cases(fixture.exe, fixture.dir);
-        analysis_cases(fixture.exe, fixture.dir);
-        negative_qa(fixture.exe, fixture.dir);
-        std::cout << "cutout, sheet, cuts, motion fit, stutter, QA defect/error: PASS" << std::endl;
-        fixture.setup();
-        const auto out = fixture.dir / "render";
-        fixture.render_test(out);
-        fixture.positive_qa(out / "final.mp4");
-        fixture.twin_test();
-        fixture.independent_probes();
-        fixture.row_alignment();
-        std::cout << "six registrations, trust rejection, render, QA, analysis, twin cache: PASS\n";
+        if (!runs) {
+            cutout_cases(fixture.exe, fixture.dir);
+            analysis_cases(fixture.exe, fixture.dir);
+            negative_qa(fixture.exe, fixture.dir);
+            std::cout << "cutout, sheet, cuts, motion fit, stutter, QA defect/error: PASS" << std::endl;
+        }
+        fixture.setup(!runs);
+        if (runs) {
+            benchmark(fixture, runs);
+        } else {
+            const auto out = fixture.dir / "render";
+            fixture.render_test(out, true);
+            fixture.positive_qa(out / "final.mp4");
+            fixture.twin_test();
+            fixture.independent_probes();
+            fixture.row_alignment();
+            std::cout << "six registrations, trust rejection, render, QA, analysis, twin cache: PASS\n";
+        }
         if (!keep) fs::remove_all(fixture.dir);
         return 0;
     } catch (const std::exception& e) {

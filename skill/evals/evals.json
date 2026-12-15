@@ -1,6 +1,6 @@
 {
   "skill_name": "video-unleashed",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "evals": [
     {
       "id": 1,
@@ -9,12 +9,6 @@
       "expected_output": "A narrated MP4 with a visible wet-to-dry comparison, readable captions and a clean QA report.",
       "files": [],
       "require_custom_preset": false,
-      "output_geometry": { "width": 1280, "height": 720, "fps": 30 },
-      "review_criteria": [
-        "The wet and dry states are visually distinguishable and support the narrated change in brightness.",
-        "The chosen media and visual transitions explain the cause rather than merely decorating the narration.",
-        "Captions remain readable while the viewer can follow the stone's visible change."
-      ],
       "expectations": [
         "Output MP4 exists with valid video and audio streams",
         "Video geometry matches 1280x720 at 30fps default",
@@ -30,12 +24,6 @@
       "expected_output": "A narrated MP4 that makes the change from three to eight visible, with a SHA-256 registered custom preset and passing QA.",
       "files": [],
       "require_custom_preset": true,
-      "output_geometry": { "width": 1280, "height": 720, "fps": 30 },
-      "review_criteria": [
-        "The two trials clearly communicate three and eight sprouts out of the same ten seeds.",
-        "The increase of five is understandable from the animation and agrees with the narration.",
-        "Motion, labels and timing guide attention through the comparison without obscuring its quantities."
-      ],
       "expectations": [
         "Output MP4 exists with valid video and audio streams",
         "Video geometry matches 1280x720 at 30fps default",
@@ -52,36 +40,9 @@
       "expected_output": "A narrated MP4 with three distinct visual beats aligned to the words dot, line and triangle, and passing QA.",
       "files": [],
       "require_custom_preset": false,
-      "output_geometry": { "width": 1280, "height": 720, "fps": 30 },
-      "review_criteria": [
-        "A dot, a line and a triangle appear in the spoken order and are unambiguous.",
-        "Each shape's appearance aligns perceptually with its corresponding spoken word.",
-        "The visual rhythm makes the three beats distinct while captions and audio remain clear."
-      ],
       "expectations": [
         "Output MP4 exists with valid video and audio streams",
         "Video geometry matches 1280x720 at 30fps default",
-        "vf qa passes with zero defects",
-        "Frame-to-frame shimmer stays below 3.5%",
-        "Visual cut sheet (cutsheet.jpg) was generated for inspection"
-      ]
-    },
-    {
-      "id": 4,
-      "name": "portrait-motion-range",
-      "prompt": "Make a narrated 1080x1920, 120 fps portrait motion study. Script: 'Follow the marker. It begins slowly, accelerates through the turn, then settles into place.' Choose a visual language that makes the acceleration, turn and settling easy to follow. Use a custom native preset if the idea benefits from one. Inspect exact frames around the motion changes, review the audio and final composition, and save project.json and out/final.mp4 with QA evidence.",
-      "expected_output": "A narrated portrait MP4 at the requested frame rate, with a trackable marker and clear motion changes aligned to speech.",
-      "files": [],
-      "require_custom_preset": false,
-      "output_geometry": { "width": 1080, "height": 1920, "fps": 120 },
-      "review_criteria": [
-        "The marker remains visually trackable through the acceleration and turn.",
-        "The slow beginning, acceleration and settling read as distinct motion phases aligned to the narration.",
-        "The portrait composition keeps the main motion and any captions legible throughout."
-      ],
-      "expectations": [
-        "Output MP4 exists with valid video and audio streams",
-        "Video geometry matches requested output",
         "vf qa passes with zero defects",
         "Frame-to-frame shimmer stays below 3.5%",
         "Visual cut sheet (cutsheet.jpg) was generated for inspection"

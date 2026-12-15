@@ -2,31 +2,10 @@
 #include "vf_render.hpp"
 #include "vf_plugin.hpp"
 #include <charconv>
-#include <deque>
 #include <mutex>
 #include <sstream>
-#include <tuple>
 
 namespace vf::art {
-// Callbacks lend image handles for one plugin invocation. Cache eviction may
-// drop its own handles, but cannot invalidate pointers already lent to code.
-class ImageScope {
-    inline static thread_local ImageScope* active_ = nullptr;
-    std::deque<BLImage> images_;
-    ImageScope* previous_;
-public:
-    ImageScope() : previous_(active_) { active_ = this; }
-    ImageScope(const ImageScope&) = delete;
-    ImageScope& operator=(const ImageScope&) = delete;
-    ~ImageScope() { active_ = previous_; }
-
-    static const BLImage* retain(const BLImage& image) {
-        if (!active_) throw std::runtime_error("Preset image requested outside a draw");
-        active_->images_.push_back(image); // Shared pixels; stable deque element address.
-        return &active_->images_.back();
-    }
-};
-
 inline const json& data(const void* ptr) { return *static_cast<const json*>(ptr); }
 
 inline double number(const void* ptr, const char* key, double fallback) {
@@ -240,8 +219,6 @@ inline fs::path resource(const VfFrameCtx* fc, const char* name) {
     if (const char* base = std::getenv("VU_ASSETS_DIR"); base && *base) {
         if (fs::exists(fs::path(base) / src)) return asset_path(base, src);
         if (fs::exists(fs::path(base) / src.filename())) return asset_path(base, src.filename());
-        for (const auto& sub : {fs::path("core") / src.filename(), fs::path("overlay") / src.filename()})
-            if (fs::exists(fs::path(base) / sub)) return asset_path(base, sub);
     }
     return {};
 }
@@ -251,7 +228,7 @@ inline const BLImage* image(const VfFrameCtx* fc, const char* name, bool crop) {
     if (path.empty()) return nullptr;
     thread_local std::map<std::pair<fs::path, bool>, BLImage> pictures;
     auto key = std::make_pair(path, crop);
-    if (auto it = pictures.find(key); it != pictures.end()) return ImageScope::retain(it->second);
+    if (auto it = pictures.find(key); it != pictures.end()) return &it->second;
     BLImage img;
     if (img.read_from_file(path.c_str()) != BL_SUCCESS) throw std::runtime_error("Cannot decode preset image");
     if (crop && img.format() == BL_FORMAT_PRGB32) {
@@ -277,39 +254,7 @@ inline const BLImage* image(const VfFrameCtx* fc, const char* name, bool crop) {
         }
     }
     if (pictures.size() >= 8) pictures.clear();
-    return ImageScope::retain(pictures.emplace(key, std::move(img)).first->second);
-}
-
-inline const BLImage* image_tinted(const VfFrameCtx* fc, const char* name, uint32_t rgba, bool crop) {
-    const auto path = resource(fc, name);
-    if (path.empty()) return nullptr;
-    thread_local std::map<std::tuple<fs::path, uint32_t, bool>, BLImage> tinted_cache;
-    auto key = std::make_tuple(path, rgba, crop);
-    if (auto it = tinted_cache.find(key); it != tinted_cache.end()) return ImageScope::retain(it->second);
-    const BLImage* src = image(fc, name, crop);
-    if (!src) return nullptr;
-    BLImageData sd{};
-    if (src->get_data(&sd) != BL_SUCCESS) throw std::runtime_error("Cannot read preset image");
-    BLImage out(src->width(), src->height(), BL_FORMAT_PRGB32);
-    BLImageData dd{};
-    if (out.make_mutable(&dd) != BL_SUCCESS) throw std::runtime_error("Cannot allocate tinted image");
-    const unsigned ta = (rgba >> 24) & 255u;
-    const unsigned tr = (rgba >> 16) & 255u;
-    const unsigned tg = (rgba >> 8) & 255u;
-    const unsigned tb = rgba & 255u;
-    for (int y = 0; y < sd.size.h; ++y) {
-        const auto* sr = static_cast<const uint8_t*>(sd.pixel_data) + y * sd.stride;
-        auto* dr = static_cast<uint8_t*>(dd.pixel_data) + y * dd.stride;
-        for (int x = 0; x < sd.size.w; ++x) {
-            const unsigned a = (sr[x * 4 + 3] * ta + 127u) / 255u;
-            dr[x * 4 + 0] = uint8_t((a * tb + 127u) / 255u);
-            dr[x * 4 + 1] = uint8_t((a * tg + 127u) / 255u);
-            dr[x * 4 + 2] = uint8_t((a * tr + 127u) / 255u);
-            dr[x * 4 + 3] = uint8_t(a);
-        }
-    }
-    if (tinted_cache.size() >= 32) tinted_cache.clear();
-    return ImageScope::retain(tinted_cache.emplace(std::move(key), std::move(out)).first->second);
+    return &pictures.emplace(key, std::move(img)).first->second;
 }
 
 inline const BLImage* film(const VfFrameCtx* fc, const char* name, double progress, uint32_t color) {
@@ -351,6 +296,6 @@ inline const BLImage* film(const VfFrameCtx* fc, const char* name, double progre
             current = cache.emplace(key, std::move(frames)).first->second;
         }
     }
-    return ImageScope::retain(current->at(size_t(std::clamp(progress, 0.0, 1.0) * (current->size() - 1))));
+    return &current->at(size_t(std::clamp(progress, 0.0, 1.0) * (current->size() - 1)));
 }
 }

@@ -25,19 +25,13 @@ struct VfFrameCtx {
     uint32_t (*color)(const void*, const char*, uint32_t);
     const char* (*quote)(const void*, const char*, double, double*);
     double (*text)(BLContext*, const VfFrameCtx*, const VfText*);
-    // Returned image/film/tint pointers stay valid until this vf_render_frame
-    // call returns, including cache eviction. Do not retain them across calls.
     const BLImage* (*image)(const VfFrameCtx*, const char*, bool);
     const BLImage* (*film)(const VfFrameCtx*, const char*, double, uint32_t);
-    const BLImage* (*image_tinted)(const VfFrameCtx*, const char*, uint32_t, bool);
 
     double num(const char* key, double fallback) const { return number(props, key, fallback); }
     const char* str(const char* key, const char* fallback = "") const { return string(props, key, fallback); }
     uint32_t ink(const char* key, uint32_t fallback) const { return color(props, key, fallback); }
     double label(BLContext* ctx, const VfText& style) const { return text(ctx, this, &style); }
-    const BLImage* tinted(const char* name, uint32_t rgba, bool crop = false) const {
-        return image_tinted(this, name, rgba, crop);
-    }
 };
 
 extern "C" void vf_render_frame(BLContext* ctx, const VfFrameCtx* fctx, const char* props_json);

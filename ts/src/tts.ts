@@ -16,7 +16,7 @@ const longPause = Math.round(.35 * sr)
 const shortPause = Math.round(.22 * sr)
 type RelativeWord = { word: string, start_sample: number, end_sample: number }
 type Voice = { engine: string, voice: string, rate: string, pitch: string }
-type Settings = Partial<Voice> & { gap?: number, tailMs?: number, compactPauses?: boolean, fallback?: boolean, localVoice?: string, cacheDir?: string }
+type Settings = Partial<Voice> & { gap?: number, tailMs?: number, fallback?: boolean, localVoice?: string, cacheDir?: string }
 type Meta = Voice & {
   key: string, sha256: string, format: string, sample_rate: number, channels: number, samples: number,
   trim_start: number, trim_end: number, timing_source: string, words: RelativeWord[]
@@ -263,7 +263,7 @@ export function buildVoice(script: string, output: string, opts: Settings = {}) 
   const voice = opts.voice || (engine === "edge" ? "en-US-AriaNeural" : local)
   const tmp = mkdtempSync(join(out, ".vf-speech-"))
   const lines = [], words = []
-  let hits = 0, cursor = 0, pauses = 0, removed = 0
+  let hits = 0, cursor = 0, lastTail = 0, pauses = 0, removed = 0
   try {
     const file = join(tmp, "voice.wav")
     const fd = openSync(file, "wx", 0o600)
@@ -284,18 +284,22 @@ export function buildVoice(script: string, output: string, opts: Settings = {}) 
         }
         const { meta, hit, raw } = result
         hits += Number(hit)
-        // Cache entries keep the uncompressed line. Only an explicit request
-        // changes internal pauses; the caller's inter-line gap is always exact.
-        const aligned = opts.compactPauses ? compactPauses(raw, meta.words) :
-          { pcm: raw, words: meta.words, compressed: 0 }
+        const aligned = compactPauses(raw, meta.words)
         const samples = aligned.pcm.length / 2
         pauses += aligned.compressed
         removed += meta.samples - samples
         if (lines.length) {
-          const silence = Math.round(gap * sr)
+          let silence = Math.round(gap * sr)
+          if (silence + lastTail + aligned.lead > longPause) {
+            const limited = Math.max(0, shortPause - lastTail - aligned.lead)
+            removed += silence - limited
+            pauses++
+            silence = limited
+          }
           cursor += silence
           write(Buffer.alloc(silence * 2))
         }
+        lastTail = aligned.tail
         write(aligned.pcm)
         const end = cursor + samples, i = lines.length + 1
         lines.push({ i, text: line.text, start: cursor / sr, end: end / sr, start_sample: cursor,
@@ -323,8 +327,7 @@ export function buildVoice(script: string, output: string, opts: Settings = {}) 
       hashes[name] = digest(data)
       writeFileSync(join(tmp, name), data)
     }
-    const stats = { compact_pauses: opts.compactPauses ?? false,
-      pause_compressions: pauses, removed_samples: removed, tail_ms: tailMs }
+    const stats = { pause_compressions: pauses, removed_samples: removed, tail_ms: tailMs }
     writeFileSync(join(tmp, ".vf-voice.json"), json({ schema: "vf-voice@1", script: bound,
       script_sha256: digest(bytes), hashes, ...stats }))
     for (const name of names) renameSync(join(tmp, name), join(out, name))
@@ -335,7 +338,7 @@ export function buildVoice(script: string, output: string, opts: Settings = {}) 
 
 export function ttsMain(args: string[]) {
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("vf tts script.txt [--out dir] [--engine local|edge] [--voice name] [--rate +0%] [--pitch +0Hz] [--gap 0.25] [--tail-ms 0] [--compact-pauses] [--cache-dir dir] [--fallback] [--local-voice name]\nPreserves internal pauses by default. --compact-pauses shortens long pauses inside each synthesized line; --gap always inserts the requested silence between lines.")
+    console.log("vf tts script.txt [--out dir] [--engine local|edge] [--voice name] [--rate +0%] [--pitch +0Hz] [--gap 0.25] [--tail-ms 0] [--cache-dir dir] [--fallback] [--local-voice name]")
     return 0
   }
   const normalized: string[] = []
@@ -347,15 +350,13 @@ export function ttsMain(args: string[]) {
   const { values, positionals } = parseArgs({ args: normalized, allowPositionals: true, options: {
     out: { type: "string" }, engine: { type: "string" }, voice: { type: "string" },
     rate: { type: "string" }, pitch: { type: "string" }, gap: { type: "string" }, fallback: { type: "boolean" },
-    "local-voice": { type: "string" }, "cache-dir": { type: "string" }, "tail-ms": { type: "string" },
-    "compact-pauses": { type: "boolean" }
+    "local-voice": { type: "string" }, "cache-dir": { type: "string" }, "tail-ms": { type: "string" }
   } })
   if (positionals.length < 1 || positionals.length > 2 || (positionals.length === 2 && values.out))
     throw new Error("Expected a script and a single output directory")
   console.log(JSON.stringify(buildVoice(positionals[0], values.out || positionals[1] || ".", {
     engine: values.engine, voice: values.voice, rate: values.rate, pitch: values.pitch, gap: Number(values.gap ?? .25),
-    fallback: values.fallback, localVoice: values["local-voice"], cacheDir: values["cache-dir"],
-    tailMs: Number(values["tail-ms"] ?? 0), compactPauses: values["compact-pauses"]
+    fallback: values.fallback, localVoice: values["local-voice"], cacheDir: values["cache-dir"], tailMs: Number(values["tail-ms"] ?? 0)
   })))
   return 0
 }

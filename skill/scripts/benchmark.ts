@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomInt } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -40,8 +40,6 @@ function record(root: string, task: string, configuration: string, run: string) 
   return {
     eval_id: grading.eval_id ?? identifier(task.slice(5)),
     eval_name: grading.eval_name ?? task,
-    grading_scope: grading.grading_scope ?? null, expected_geometry: grading.expected_geometry ?? null,
-    creative_review: grading.creative_review ?? null,
     configuration, model: execution.model || timing.model || null,
     effort: execution.effort || timing.effort || null, run_number: identifier(run.slice(4)),
     result: {
@@ -65,7 +63,6 @@ function markdown(meta: Metadata, summary: Record<string, Summary>, delta?: Delt
   const lines = [
     '# Benchmark — ' + escape(meta.skill_name), '',
     meta.timestamp + ' · Evals ' + escape(meta.evals_run.join(', ')) + ' · Mean ± sample SD', '',
-    'Pass rate summarizes technical checks. Editorial judgment is recorded separately.', '',
     '| Configuration | Runs | Pass rate | Time (s) | Tokens | Max shimmer (%) |',
     '| :--- | ---: | ---: | ---: | ---: | ---: |'
   ]
@@ -140,70 +137,6 @@ export function aggregateBenchmark(iteration: string, skillName = 'video-unleash
   return benchmark
 }
 
-function sampleOverview(video: string, sheet: string, samples: string, requestedFps: number) {
-  const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe',
-    '-select_streams', 'v:0', '-show_entries', 'stream=width,height,duration:format=duration',
-    '-of', 'json', video], { encoding: 'utf8', maxBuffer: 1024 * 1024 }))
-  const stream = probe.streams?.[0]
-  const videoDuration = Number(stream?.duration)
-  const duration = videoDuration > 0 && Number.isFinite(videoDuration) ? videoDuration : Number(probe.format?.duration)
-  if (!stream || !(stream.width > 0 && stream.height > 0) || !Number.isFinite(duration) || duration <= 0)
-    throw new Error('Cannot determine candidate video duration')
-  const maxFrames = 24, tileWidth = 320, tileHeight = 180
-  const interval = Math.max(1 / requestedFps, duration / maxFrames)
-  mkdirSync(samples)
-  const pattern = join(samples, 'frame-%02d.png')
-  // Fixed time bins span the whole candidate. Selecting before showinfo keeps
-  // the decoded frame PTS, instead of presenting an fps filter's grid as truth.
-  const filter = [
-    'setpts=PTS-STARTPTS',
-    "select='if(isnan(prev_selected_t),1,gt(floor(t/" + interval + '),floor(prev_selected_t/' + interval + ")))'",
-    'trim=end_frame=' + maxFrames,
-    "scale=w='max(2,trunc(min(320,180*dar)/2)*2)':h='max(2,trunc(min(180,320/dar)/2)*2)'",
-    'setsar=1', 'pad=320:180:(ow-iw)/2:(oh-ih)/2:color=black', 'showinfo'
-  ].join(',')
-  const sampled = spawnSync('ffmpeg', ['-v', 'info', '-hide_banner', '-nostats', '-nostdin',
-    '-protocol_whitelist', 'file,pipe', '-threads', '1', '-filter_threads', '1', '-i', video,
-    '-map', '0:v:0', '-an', '-vf', filter, '-fps_mode', 'passthrough', '-frames:v', String(maxFrames),
-    '-pix_fmt', 'rgb24', '-threads:v', '1', '-start_number', '0', pattern],
-    { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 4 * 1024 * 1024 })
-  if (sampled.error) throw sampled.error
-  if (sampled.status !== 0) throw new Error('Could not sample candidate: ' + sampled.stderr.slice(-2000))
-  const files = readdirSync(samples).filter(name => /^frame-\d{2}\.png$/.test(name)).sort()
-  const bases = [...sampled.stderr.matchAll(/config in time_base:\s*(\d+)\/(\d+)/g)]
-  const frames = [...sampled.stderr.matchAll(/\bn:\s*(\d+)\s+pts:\s*(-?\d+)\s+pts_time:/g)]
-  if (!files.length || files.length > maxFrames || frames.length !== files.length || !bases.length ||
-      new Set(bases.map(row => row[1] + '/' + row[2])).size !== 1)
-    throw new Error('Could not verify candidate sample timing')
-  const [num, den] = [Number(bases[0][1]), Number(bases[0][2])]
-  if (![num, den].every(value => Number.isSafeInteger(value) && value > 0))
-    throw new Error('Invalid candidate sample time base')
-  const pts = frames.map((row, index) => {
-    const value = Number(row[2])
-    if (Number(row[1]) !== index || !Number.isSafeInteger(value) || value < 0)
-      throw new Error('Invalid candidate sample timestamp')
-    return value
-  })
-  if (pts.some((value, index) => index > 0 && value <= pts[index - 1]))
-    throw new Error('Candidate sample timestamps must increase')
-  const columns = Math.min(6, files.length), rows = Math.ceil(files.length / columns)
-  execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1',
-    '-framerate', '1', '-start_number', '0', '-i', pattern,
-    '-vf', 'tile=' + columns + 'x' + rows + ':nb_frames=' + files.length,
-    '-frames:v', '1', '-threads:v', '1', '-q:v', '2', '-update', '1', sheet],
-    { stdio: ['ignore', 'ignore', 'pipe'] })
-  if (!statSync(sheet).size) throw new Error('Could not tile candidate samples')
-  return {
-    duration_sec: duration, duration_basis: videoDuration > 0 && Number.isFinite(videoDuration) ? 'video_stream' : 'container',
-    sampling: {
-      strategy: 'first_frame_per_uniform_time_bin', requested_fps: requestedFps, interval_sec: interval,
-      max_frames: maxFrames, frame_count: files.length, timestamp_origin: 'first_decoded_video_frame',
-      time_base: num + '/' + den, sample_pts: pts, sample_times_sec: pts.map(value => value * num / den),
-      layout: { columns, rows, tile_width: tileWidth, tile_height: tileHeight, order: 'row_major' }
-    }
-  }
-}
-
 export function setupBlindCompare(videoA: string, videoB: string, outDir: string, fps = 0.5, seed?: number) {
   finite(fps, 'fps')
   if (seed !== undefined && !Number.isSafeInteger(seed)) throw new Error('Expected an integer seed')
@@ -213,18 +146,11 @@ export function setupBlindCompare(videoA: string, videoB: string, outDir: string
   const out = localPath(outDir)
   mkdirSync(out, { recursive: true })
   const key = join(out, 'blind_key.json')
-  const reviewPath = join(out, 'review.json')
   const candidates = ['candidate_A', 'candidate_B']
-  const targets = [...candidates.map(name => join(out, name)), key, reviewPath]
+  const targets = [...candidates.map(name => join(out, name)), key]
   if (targets.some(file => lstatSync(file, { throwIfNoEntry: false }))) throw new Error('Use a fresh blind comparison directory')
   const tmp = mkdtempSync(join(out, '.blind-'))
   const mapping: Record<string, object> = {}
-  const review = {
-    schema: 'vf-blind-review@1', status: 'pending', winner: null, rationale: null,
-    criteria: ['task_intent', 'visual_communication', 'timing_and_audio', 'coherence'].map(id =>
-      ({ id, preference: null, rationale: null })),
-    candidates: {} as Record<string, object>
-  }
   const ff = ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe']
   try {
     for (const [i, { original_label, src }] of pair.entries()) {
@@ -234,26 +160,23 @@ export function setupBlindCompare(videoA: string, videoB: string, outDir: string
       const sheet = join(candidate, 'frames.jpg')
       execFileSync('ffmpeg', [...ff, '-i', src, '-map', '0:V:0', '-map', '0:a:0?', '-map_metadata', '-1',
         '-map_metadata:s', '-1', '-map_chapters', '-1', '-c', 'copy', video], { stdio: ['ignore', 'ignore', 'pipe'] })
-      const label = i ? 'B' : 'A'
-      review.candidates[label] = {
-        video: join(candidates[i], 'video.mp4'), sheet: join(candidates[i], 'frames.jpg'),
-        ...sampleOverview(video, sheet, join(tmp, 'samples_' + label), fps)
-      }
-      mapping[label] = { original_label, source: basename(src), sheet: join(candidates[i], 'frames.jpg') }
+      execFileSync('ffmpeg', [...ff, '-i', video, '-vf', 'fps=' + fps + ':round=up,scale=320:-2,tile=6x4',
+        '-frames:v', '1', '-update', '1', sheet], { stdio: ['ignore', 'ignore', 'pipe'] })
+      if (!statSync(sheet).size) throw new Error('Could not sample candidate')
+      mapping[i ? 'B' : 'A'] = { original_label, source: basename(src), sheet: join(candidates[i], 'frames.jpg') }
     }
     writeResult(join(tmp, 'blind_key.json'), { mapping })
-    writeResult(join(tmp, 'review.json'), review)
     for (const target of targets) renameSync(join(tmp, basename(target)), target)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
-  return { out_dir: out, candidates, blind_key: key, review: reviewPath }
+  return { out_dir: out, candidates, blind_key: key }
 }
 
 if (import.meta.main) await cli(() => {
   const [command, ...args] = process.argv.slice(2)
   if (command === '--help' || command === '-h' || args.includes('--help')) {
-    console.log('benchmark.ts aggregate DIR [--skill-name NAME] [--model NAME]\nbenchmark.ts blind A.mp4 B.mp4 --out DIR [--fps N] [--seed N]\nBlind overviews sample the whole video at up to the requested fps, capped at 24 tiles. review.json awaits editorial judgment.')
+    console.log('benchmark.ts aggregate DIR [--skill-name NAME] [--model NAME]\nbenchmark.ts blind A.mp4 B.mp4 --out DIR [--fps N] [--seed N]')
     return
   }
   if (command === 'aggregate') {

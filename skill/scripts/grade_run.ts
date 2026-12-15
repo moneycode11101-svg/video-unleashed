@@ -1,15 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveCore } from '../../ts/src/core.ts'
-import { validGeometry } from '../../ts/src/plan.ts'
 import { cli, finite, localPath, writeResult } from './runner.ts'
 
 const skill = join(import.meta.dirname, '..')
 const presetCheck = 'At least one deterministic native C++20 preset is registered with SHA-256'
-const geometryCheck = 'Video geometry matches requested output'
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 const modified = (file: string) => statSync(file, { bigint: true }).mtimeNs
 
@@ -84,104 +82,45 @@ function validSheet(sheet?: string) {
 }
 
 function verifiedPreset(root: string): [boolean, string] {
-  const object = (value: any) => value !== null && typeof value === 'object' && !Array.isArray(value)
-  const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
-  const fileDigest = (file: string) => {
-    const fd = openSync(file, 'r')
-    try {
-      const hash = createHash('sha256'), block = Buffer.allocUnsafe(64 * 1024)
-      for (let n; (n = readSync(fd, block, 0, block.length, null)) > 0;) hash.update(block.subarray(0, n))
-      return hash.digest('hex')
-    } finally { closeSync(fd) }
-  }
   const bundled = new Set<string>()
-  const index = join(skill, '..', 'presets', 'cpp', 'index.json')
-  if (existsSync(index)) for (const entry of Object.values<any>(read(index).presets)) bundled.add(entry.sha256)
+  for (const dir of ['presets', 'presets/cpp']) {
+    const index = join(skill, '..', dir, 'index.json')
+    if (existsSync(index)) for (const entry of Object.values<any>(read(index).presets)) bundled.add(entry.sha256)
+  }
   for (const dir of ['presets', 'out/presets', 'outputs/presets', 'presets/cpp']) {
     const store = join(root, dir)
     const index = first(store, 'index.json')
     if (!index) continue
-    let registry
-    try { registry = read(index) } catch { continue }
-    if (!object(registry) || registry.schema !== 'vf-presets@1' || registry.runtime !== 'cpp20' ||
-      !object(registry.presets)) continue
-    const entries = registry.presets
+    let entries
+    try { entries = read(index).presets } catch { continue }
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue
     for (const [name, entry] of Object.entries<any>(entries)) {
       const sha = entry?.sha256
-      if (!/^[A-Za-z0-9_-]{1,96}$/.test(name) || !object(entry) || entry.name !== name ||
-        !digest(sha) || bundled.has(sha)) continue
+      if (!/^[\p{L}\p{N}_-]{1,96}$/u.test(name) || typeof sha !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(sha) || bundled.has(sha)) continue
       const folder = join(store, name)
-      const source = first(folder, 'part.cpp')
+      const source = first(folder, 'part.cpp', 'part.py')
       const metadata = first(folder, 'meta.json')
       if (!source || !metadata) continue
       try {
         const meta = read(metadata)
-        if (!object(meta) || meta.name !== name || meta.runtime !== 'cpp20' || meta.sha256 !== sha ||
-          meta.deterministic !== true || meta.probe_count !== 2 || meta.pixel_format !== 'BGRA-premultiplied' ||
-          !object(meta.test_props) || !Array.isArray(meta.frame_hashes) || meta.frame_hashes.length !== 3 ||
-          !meta.frame_hashes.every(digest) || !digest(meta.binary_sha256)) continue
-        const sourceSize = statSync(source).size
-        if (sourceSize < 1 || sourceSize > 16 * 1024 * 1024 || fileDigest(source) !== sha) continue
-        // Portable registries may omit the platform binary. When present,
-        // match the native loader's digest check without loading its code.
-        const library = process.platform === 'darwin' ? 'part.dylib' : 'part.so'
-        const binaryInfo = lstatSync(join(folder, library), { throwIfNoEntry: false })
-        if (binaryInfo) {
-          const binary = first(folder, library)
-          if (!binary || !binaryInfo.isFile() || !binaryInfo.size || fileDigest(binary) !== meta.binary_sha256) continue
-        }
-        return [true, name + ': native receipt fields and source SHA-256 match (' + sha +
-          '); receipt records 2 probes and 3 sampled frame hashes; ' +
-          (binaryInfo ? 'local binary SHA-256 matches' : 'binary digest recorded, platform binary absent') +
-          '; grader did not execute preset code']
+        if (meta.deterministic === true && meta.sha256 === sha && createHash('sha256').update(readFileSync(source)).digest('hex') === sha)
+          return [true, name + ' verified, sha256=' + sha]
       } catch {}
     }
   }
-  return [false, 'No complete native registration receipt with matching source and binary evidence in the run registry']
+  return [false, 'No SHA-256 verified deterministic custom preset in the run registry']
 }
 
-type Geometry = { width: number, height: number, fps: number }
-type GeometrySource = 'override' | 'eval' | 'project' | 'default'
-type Spec = {
-  id?: number, name?: string, require_custom_preset?: boolean, expectations?: string[],
-  output_geometry?: Geometry, review_criteria?: string[]
-}
+type Spec = { id?: number, name?: string, require_custom_preset?: boolean, expectations?: string[] }
 type GradeOptions = { spec?: Spec, width?: number, height?: number, fps?: number, maxShimmer?: number, timingPath?: string }
-const defaultGeometry: Geometry = { width: 1280, height: 720, fps: 30 }
-
-function expectedGeometry(options: GradeOptions, project?: string) {
-  const declared = options.spec?.output_geometry
-  const valid = (value: any): value is Geometry => value &&
-    ['width', 'height', 'fps'].every(key => typeof value[key] === 'number' && Number.isFinite(value[key])) &&
-    validGeometry(value.width, value.height, value.fps)
-  if (declared !== undefined && !valid(declared)) throw new Error('Invalid eval output_geometry')
-  const data = options.spec === undefined && project ? read(project) : {}
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Project must be an object')
-  const fromProject = { width: data.width, height: data.height,
-    fps: data.fps ?? (data.bg_mode === 'paper' ? 60 : undefined) }
-  const target = { ...defaultGeometry }
-  const source = {} as Record<keyof Geometry, GeometrySource>
-  for (const key of ['width', 'height', 'fps'] as const) {
-    if (options[key] !== undefined) { target[key] = options[key]; source[key] = 'override' }
-    else if (declared) { target[key] = declared[key]; source[key] = 'eval' }
-    else if (fromProject[key] !== undefined) { target[key] = fromProject[key]; source[key] = 'project' }
-    else source[key] = 'default'
-  }
-  if (!valid(target)) throw new Error('Expected even dimensions 16..16384 at 0 < fps <= 240 within the native pixel limit')
-  return { ...target, source }
-}
 
 export function gradeRun(runDir: string, options: GradeOptions = {}) {
-  const { spec = {}, maxShimmer = 3.5, timingPath } = options
+  const { spec = {}, width = 1280, height = 720, fps = 30, maxShimmer = 3.5, timingPath } = options
   const root = realpathSync(localPath(runDir))
   if (!statSync(root).isDirectory()) throw new Error('Run must be a directory')
   const video = first(root, 'out/final.mp4', 'final.mp4', 'outputs/final.mp4')
   const project = first(root, 'project.json', 'outputs/project.json')
-  const target = expectedGeometry(options, project)
-  const { width, height, fps } = target
-  const criteria = spec.review_criteria ?? []
-  if (!Array.isArray(criteria) || criteria.some(text => typeof text !== 'string' || !text.trim()))
-    throw new Error('Expected nonempty strings in review_criteria')
   const telemetry = first(root, 'out/telemetry.json', 'telemetry.json', 'outputs/telemetry.json')
   const timing = timingPath ? localPath(timingPath) : first(root, 'timing.json', 'outputs/timing.json')
   const metrics = telemetry ? read(telemetry) : {}
@@ -197,10 +136,9 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
     info.has_video && info.has_audio && duration > 0,
     'video=' + (info.has_video ? 'True' : 'False') + ', audio=' + (info.has_audio ? 'True' : 'False') +
       ', duration=' + duration.toFixed(3) + 's')
-  check(geometryCheck,
+  check('Video geometry matches ' + width + 'x' + height + ' at ' + fps + 'fps default',
     info.width === width && info.height === height && Math.abs((info.fps ?? 0) - fps) <= 0.001,
-    'expected ' + width + 'x' + height + ' @ ' + fps + 'fps; got ' +
-      (info.width ?? 0) + 'x' + (info.height ?? 0) + ' @ ' + (info.fps ?? 0) + 'fps')
+    'got ' + (info.width ?? 0) + 'x' + (info.height ?? 0) + ' @ ' + (info.fps ?? 0) + 'fps')
   const defects = report.defects ?? null
   const exitOk = !Object.hasOwn(report, 'exit_code') || report.exit_code === 0
   check('vf qa passes with zero defects', report.status === 'PASS' && exitOk && Array.isArray(defects) && defects.length === 0,
@@ -215,33 +153,12 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
     valid ? 'cutsheet.jpg decoded successfully' : 'Missing or invalid cutsheet.jpg')
   const requested = [...(spec.expectations ?? checks.keys())]
   if (spec.require_custom_preset && !requested.includes(presetCheck)) requested.push(presetCheck)
-  if (!requested.length || new Set(requested).size !== requested.length)
+  if (!requested.length || new Set(requested).size !== requested.length || requested.some(text => !checks.has(text)))
     throw new Error('Empty, duplicate or unsupported eval expectations')
-  let geometryExpectations = 0
-  const expectations = requested.map(text => {
-    if (checks.has(text)) {
-      if (text === geometryCheck) geometryExpectations++
-      return checks.get(text)!
-    }
-    // Older evals embedded their fixed format in the expectation label. Keep
-    // that label unless an explicit override selects a different target.
-    const match = /^Video geometry matches (\d+)x(\d+) at (\d+(?:\.\d+)?)fps(?: default)?$/.exec(text)
-    if (!match) throw new Error('Unsupported eval expectation: ' + text)
-    const values = match.slice(1).map(Number)
-    const declared = spec.output_geometry ?? defaultGeometry
-    if (values[0] !== declared.width || values[1] !== declared.height || values[2] !== declared.fps)
-      throw new Error('Geometry expectation differs from eval output_geometry; declare the target explicitly')
-    geometryExpectations++
-    const unchanged = values[0] === width && values[1] === height && values[2] === fps
-    return { ...checks.get(geometryCheck)!, text: unchanged ? text :
-      'Video geometry matches ' + width + 'x' + height + ' at ' + fps + 'fps' }
-  })
-  if (geometryExpectations > 1) throw new Error('Duplicate geometry expectations')
+  const expectations = requested.map(text => checks.get(text)!)
   const passed = expectations.filter(item => item.passed).length
   const total = expectations.length
   const grading = {
-    grading_scope: 'technical', expected_geometry: target,
-    creative_review: { status: 'pending', criteria },
     eval_id: spec.id ?? null, eval_name: spec.name ?? basename(root), expectations,
     summary: { passed, failed: total - passed, total, pass_rate: Number((passed / total).toFixed(4)) },
     timing: { total_duration_seconds: usage.total_duration_seconds ?? null, render_seconds: metrics.render_sec ?? null },
@@ -256,11 +173,11 @@ export function gradeRun(runDir: string, options: GradeOptions = {}) {
 if (import.meta.main) await cli(() => {
   const { values: args } = parseArgs({ options: {
     help: { type: 'boolean', short: 'h' }, 'run-dir': { type: 'string' }, evals: { type: 'string' },
-    'eval-id': { type: 'string' }, timing: { type: 'string' }, width: { type: 'string' },
-    height: { type: 'string' }, fps: { type: 'string' }
+    'eval-id': { type: 'string' }, timing: { type: 'string' }, width: { type: 'string', default: '1280' },
+    height: { type: 'string', default: '720' }, fps: { type: 'string', default: '30' }
   } })
   if (args.help) {
-    console.log('grade_run.ts --run-dir DIR [--eval-id N] [--evals FILE] [--timing FILE] [--width W] [--height H] [--fps N]\nGeometry: explicit options > eval target > project (without an eval) > 1280x720 at 30fps. Grades technical evidence; creative review remains pending.')
+    console.log('grade_run.ts --run-dir DIR [--eval-id N] [--evals FILE] [--timing FILE] [--width W] [--height H] [--fps N]')
     return
   }
   if (!args['run-dir']) throw new Error('--run-dir is required')
@@ -271,10 +188,8 @@ if (import.meta.main) await cli(() => {
     spec = data.evals.find((s: Spec) => s.id === id)
     if (!Number.isInteger(id) || !spec) throw new Error('Unknown eval ID: ' + args['eval-id'])
   } else if (args.evals) throw new Error('--evals requires --eval-id')
-  const result = gradeRun(args['run-dir'], { spec,
-    width: args.width === undefined ? undefined : finite(args.width, 'width'),
-    height: args.height === undefined ? undefined : finite(args.height, 'height'),
-    fps: args.fps === undefined ? undefined : finite(args.fps, 'fps'), timingPath: args.timing })
+  const result = gradeRun(args['run-dir'], { spec, width: finite(args.width, 'width'), height: finite(args.height, 'height'),
+    fps: finite(args.fps, 'fps'), timingPath: args.timing })
   console.log(JSON.stringify(result.summary))
   process.exitCode = result.summary.failed ? 2 : 0
 })

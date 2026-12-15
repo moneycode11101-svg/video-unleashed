@@ -15,7 +15,7 @@ test('Node package exposes the executable without runtime or build dependencies'
   }
   accessSync(vf, constants.X_OK)
   const { stdout, stderr } = run(vf, ['--help'])
-  for (const name of ['doctor', 'inspect', 'research', 'scout', 'library', 'analyze', 'tts', 'transcribe', 'cutout', 'plan', 'sim', 'twin', 'register-preset', 'render', 'frames', 'qa', 'sheet']) {
+  for (const name of ['research', 'scout', 'library', 'analyze', 'tts', 'transcribe', 'cutout', 'plan', 'sim', 'twin', 'register-preset', 'render', 'qa', 'sheet']) {
     assert.ok((stdout + stderr).includes(name), name)
   }
 })
@@ -25,16 +25,13 @@ const calls = [
   ['render', '--project', 'a job/project.json', '--out', 'out', '--fonts', 'f', '--presets-dir', 'presets', '--trust-preset', 'a=' + pin, '--trust-preset', 'b=' + pin, '--encoder', 'auto', '--workers', '3'],
   ['register-preset', '--name', 'shape', '--part', 'part.cpp', '--trust-sha256', pin, '--meta', 'm.json', '--props', 'p.json', '--presets-dir', 'presets'],
   ['qa', '--video', 'file.mp4', '--project', 'project.json', '--out', 'out', '--motion-strips', '8'],
-  ['qa', 'file.mp4', '--out', 'out', '--fonts', 'font dir'],
-  ['render', '--project', 'project.json', '--out', 'out', '--encoder', 'h264_nvenc'],
   ['analyze', 'cutsheet', 'file.mp4', '--out', 'out', '--every', '2.5', '--threshold', '0.28'],
   ['analyze', 'stutter', 'file.mp4', '--from', '0', '--to', '4', '--roi', '1,2,3,4', '--json'],
   ['analyze', 'motion', 'file.mp4', '--from', '0', '--to', '63', '--mode', 'color', '--rgb', '117,120,250', '--tol', '35', '--fit', '--json'],
   ['cutout', 'diff', 'a.png', 'b.png', '--out', 'new.png', '--threshold', '18', '--crop'],
   ['cutout', 'key', 'a.png', '--out', 'new.png', '--color', '#20ff01', '--tolerance', '38', '--feather', '8', '--crop'],
   ['twin', 'project.json', '--scale', '0.333', '--out', 'out', '--cache-dir', 'cache', '--keyframes', 'sheet.jpg', '--presets-dir', 'presets', '--trust-preset', 'a=' + pin, '--workers', '3'],
-  ['sheet', '--manifest', 'manifest.json', '--out', '한국어 $(exit 99);*.jpg', '--cols', '4'],
-  ['frames', '--project', 'a job/project.json', '--frames', '89,0,30', '--out', '한국어 $(exit 99);*', '--roi', '11,13,101,77', '--scale', '0.5', '--fonts', 'font dir', '--presets-dir', 'presets', '--trust-preset', 'a=' + pin, '--workers', '2']
+  ['sheet', '--manifest', 'manifest.json', '--out', '한국어 $(exit 99);*.jpg', '--cols', '4']
 ]
 
 for (const args of calls) {
